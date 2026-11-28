@@ -31,7 +31,7 @@ describe('sharedPieces', () => {
     assert.equal(lint(web, code, 'packages/content/src/dnd/chunk.tsx').length, 1);
   });
   it('fails the cross-deployable rows and passes the published entry points', () => {
-    assert.ok(lint(web, "import a from '@aurum-education/aurum-api/src/a';", 'apps/s/a.ts').length >= 1);
+    assert.equal(lint(web, "import a from '@aurum-education/aurum-api/src/a';", 'apps/s/a.ts').length, 1);
     assert.equal(lint(web, "import e from '@aurum-education/aurum-engine/src/x';", 'apps/s/a.ts').length, 1);
     assert.deepEqual(lint(web, "import e from '@aurum-education/aurum-engine';", 'apps/s/a.ts'), []);
     const api = sharedPieces({ repo: 'api' });

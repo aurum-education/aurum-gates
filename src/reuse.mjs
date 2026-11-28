@@ -8,8 +8,7 @@ import { readFileSync } from 'node:fs';
 export const PIECES = JSON.parse(readFileSync(new URL('./shared-pieces.json', import.meta.url), 'utf8')).rows;
 
 const SOURCE = ['**/*.{js,jsx,mjs,cjs,ts,tsx,mts,cts}'];
-const imports = (rows) =>
-  rows.flatMap((r) => r.imports.map((group) => ({ group: [group], message: `${r.id}: use ${r.use}. DS-059 §4.5.` })));
+const imports = (rows) => rows.map((r) => ({ group: r.imports, message: `${r.id}: use ${r.use}. DS-059 §4.5.` }));
 
 /**
  * Flat-config fragment for one repo: `{ repo: 'web'|'api'|'engine'|'site', severity: 'error'|'warn', live: [ids],
