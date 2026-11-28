@@ -133,17 +133,17 @@ no test file is a broken gate. `loosened-threshold` needs the diff and is not bu
 
 ## Reuse (`reuse` and `duplication`, G4, step 6.155)
 
-**A. Shared pieces.** `sharedPieces({ repo, severity, live, patterns })` from `@jmal1/aurum-gates/reuse` returns an ESLint
+**A. Shared pieces.** `sharedPieces({ repo, severity, live })` from `@jmal1/aurum-gates/reuse` returns an ESLint
 flat-config fragment from `src/shared-pieces.json`: an import outside a piece's one home fails (`@dnd-kit/*` outside
-`packages/content/src/dnd/`, web importing api source or the reverse, engine internals). Put it after the repo's own config;
-pass the repo's own `no-restricted-imports` patterns as `patterns` (a flat config keeps one option set per rule). Rows are
+`packages/content/src/dnd/`, web importing api source or the reverse, engine internals). Add it to the repo's config;
+it is a rule of its own (`aurum-reuse/no-shared-piece-import`), so it never replaces the repo's `no-restricted-imports` settings. Rows are
 `live` when the shared piece has landed; `live: ['<id>']` switches one on early. `severity: 'warn'` is report mode. Record
 today's hits with `eslint --suppress-all` (`eslint-suppressions.json`); `eslint --prune-suppressions` is the tighten step
 (`gates:tighten`). ESLint itself fails a new violation and a suppression that no longer matches; the baseline guard watches
 `eslint-suppressions.json` (allowance label `reuse`). A new row comes in the PR that lands its shared piece.
 
-**B. Duplication.** `jscpd` (a dev dependency of the repo; settings in `JSCPD` of `src/gates/duplication.mjs`: `minLines` 12,
-`minTokens` 120) writes `reports/jscpd/jscpd-report.json`; `aurum-gates run duplication` counts duplicated lines per top-level
+**B. Duplication.** `jscpd` (a dev dependency of the repo; `.jscpd.json`: `minLines` 12, `minTokens` 120, formats typescript, tsx and javascript, JSON reporter into `reports/jscpd`, ignoring tests,
+`*.d.ts`, `contract/`, `dist/` and the repo's copies by design) writes `reports/jscpd/jscpd-report.json`; `aurum-gates run duplication` counts duplicated lines per top-level
 workspace against `quality/baselines/duplication.json` and writes the table to the job summary. Mode: `duplication` in
 `quality/gates.json` (report for 14 days, then ratchet).
 

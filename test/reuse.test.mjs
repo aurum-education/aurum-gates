@@ -1,10 +1,10 @@
 // Tests for the G4 reuse gate (step 6.155): the shared-pieces ESLint fragment (AC1, run through ESLint's Linter) and
 // the `duplication` gate (AC3), with the baseline guard watching eslint-suppressions.json (AC2's ratchet half).
 import assert from 'node:assert/strict';
-import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
-import { describe, it } from 'node:test';
+import { after, describe, it } from 'node:test';
 import { Linter } from 'eslint';
 import { main } from '../src/cli.mjs';
 import { find, summary, workspaceOf } from '../src/gates/duplication.mjs';
@@ -21,7 +21,7 @@ const DND = "import { useSortable } from '@dnd-kit/sortable';\n";
 describe('sharedPieces', () => {
   const web = sharedPieces({ repo: 'web' });
   it('fails a new @dnd-kit import outside its one home (AC1)', () => {
-    assert.deepEqual(lint(web, DND, 'apps/teacher/src/items/Rows.tsx'), ['no-restricted-imports']);
+    assert.deepEqual(lint(web, DND, 'apps/teacher/src/items/Rows.tsx'), ['aurum-reuse/no-shared-piece-import']);
   });
   it('passes the import in its home', () => {
     assert.deepEqual(lint(web, DND, 'packages/content/src/dnd/chunk.tsx'), []);
@@ -38,13 +38,27 @@ describe('sharedPieces', () => {
     assert.equal(lint(api, "import w from '../../aurum-web/src/w';", 'src/a.ts').length, 1);
     assert.deepEqual(lint(api, DND, 'src/a.ts'), []); // the dnd row is web's
   });
-  it('is a warning in report mode and keeps the repo own patterns', () => {
-    const config = sharedPieces({ repo: 'web', severity: 'warn', patterns: [{ group: ['lodash'], message: 'own' }] });
-    const messages = new Linter({ configType: 'flat' }).verify("import _ from 'lodash';\n" + DND, config, 'apps/a.ts');
+  it('is a warning in report mode', () => {
+    const config = sharedPieces({ repo: 'web', severity: 'warn' });
     assert.deepEqual(
-      messages.map((m) => m.severity),
-      [1, 1],
+      new Linter({ configType: 'flat' }).verify(DND, config, 'apps/a.ts').map((m) => m.severity),
+      [1],
     );
+  });
+  it('does not replace the repo own no-restricted-imports, even in a file where the repo turned it off', () => {
+    const repoConfig = [
+      { rules: { 'no-restricted-imports': ['error', { patterns: ['lodash'] }] } },
+      { files: ['packages/data/**'], rules: { 'no-restricted-imports': 'off' } },
+    ];
+    const config = [...repoConfig, ...sharedPieces({ repo: 'web' })];
+    assert.deepEqual(lint(config, "import _ from 'lodash';", 'apps/a.ts'), ['no-restricted-imports']);
+    assert.deepEqual(lint(config, "import _ from 'lodash';", 'packages/data/a.ts'), []);
+    assert.deepEqual(lint(config, DND, 'packages/data/a.ts'), ['aurum-reuse/no-shared-piece-import']);
+  });
+  it('sees export-from, dynamic import and require', () => {
+    const web = sharedPieces({ repo: 'web' });
+    for (const code of ["export * from '@dnd-kit/core';", "import('@dnd-kit/core');", "require('@dnd-kit/core');"])
+      assert.deepEqual(lint(web, code, 'apps/a.ts'), ['aurum-reuse/no-shared-piece-import'], code);
   });
   it('turns a row that is not live on only when the repo asks, and rejects an unknown row', () => {
     PIECES.push({ id: 'later', repos: ['web'], imports: ['later-lib'], allow: [], use: 'x', live: false });
@@ -64,6 +78,7 @@ describe('sharedPieces', () => {
 
 describe('duplication gate', () => {
   const root = mkdtempSync(join(tmpdir(), 'dup-'));
+  after(() => rmSync(root, { recursive: true, force: true }));
   const put = (file, text) => {
     mkdirSync(dirname(join(root, file)), { recursive: true });
     writeFileSync(join(root, file), text);
@@ -100,8 +115,9 @@ describe('duplication gate', () => {
     report(clone('apps/a/x.ts', 'packages/b/y.ts', 10));
     assert.match((await run()).text, /lower quality\/baselines\/duplication\.json to 10/);
   });
-  it('is broken without a report, and puts no code in its output', async () => {
+  it('is broken without a report', async () => {
     const empty = mkdtempSync(join(tmpdir(), 'dup-'));
+    after(() => rmSync(empty, { recursive: true, force: true }));
     const r = await main(['run', 'duplication'], { root: empty });
     assert.equal(r.code, 2);
   });
