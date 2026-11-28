@@ -1,6 +1,6 @@
 // The `aurum-gates` command (DS-059 §4.1). Exit codes: 0 clean (or findings in `report`), 1 findings, 2 the gate could
 // not run (a bad command, an unknown gate, a crash, a missing or broken file).
-import { existsSync } from 'node:fs';
+import { appendFileSync, existsSync } from 'node:fs';
 import { join, relative, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { EXIT_BROKEN, EXIT_FINDINGS, GATES_FILE, countFailures, finish, modeOf, readJson, runGate } from './gate.mjs';
@@ -144,12 +144,10 @@ export async function main(argv, { root = process.cwd(), gates = GATES, hunter, 
     root,
     rules: gate.rules,
     check: async ({ root: r, mode }) => {
-      const failures = countFailures({
-        root: r,
-        mode,
-        baselineFile: gate.baseline,
-        found: await gate.find({ root: r }),
-      });
+      const found = await gate.find({ root: r });
+      if (gate.summary && process.env.GITHUB_STEP_SUMMARY)
+        appendFileSync(process.env.GITHUB_STEP_SUMMARY, `### ${name}\n${gate.summary(found)}\n`);
+      const failures = countFailures({ root: r, mode, baselineFile: gate.baseline, found });
       // A rule marked reportOnly (a WARNING) is shown in every mode and never fails.
       return failures.map((f) => (report || gate.rules[f.rule]?.reportOnly ? { ...f, mode: 'report' } : f));
     },

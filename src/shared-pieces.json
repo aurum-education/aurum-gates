@@ -1,0 +1,36 @@
+{
+  "rows": [
+    {
+      "id": "dnd-kit",
+      "repos": ["web"],
+      "imports": ["@dnd-kit/*"],
+      "allow": ["packages/content/src/dnd/**"],
+      "use": "the shared sortable helper in packages/content/src/dnd/",
+      "live": true
+    },
+    {
+      "id": "web-imports-api-source",
+      "repos": ["web"],
+      "imports": ["@aurum-education/aurum-api", "@aurum-education/aurum-api/*", "**/aurum-api/src/**"],
+      "allow": [],
+      "use": "the contract (pnpm contract:sync)",
+      "live": true
+    },
+    {
+      "id": "api-imports-web-source",
+      "repos": ["api"],
+      "imports": ["@aurum-education/aurum-web", "@aurum-education/aurum-web/*", "**/aurum-web/src/**"],
+      "allow": [],
+      "use": "the contract (the OpenAPI document)",
+      "live": true
+    },
+    {
+      "id": "engine-internals",
+      "repos": ["web", "api", "site"],
+      "imports": ["@aurum-education/aurum-engine/src/*", "@aurum-education/aurum-engine/dist/*"],
+      "allow": [],
+      "use": "the published engine entry points",
+      "live": true
+    }
+  ]
+}

@@ -26,8 +26,12 @@ import { GATES_FILE, MODES, runGate } from './gate.mjs';
  * `soft(finding, { base, head })` says a finding is reported, not failed. `check`'s `RULES` are the guard's own.
  */
 export const DEFAULT_CONFIG = {
-  roots: [GATES_FILE, 'quality/baselines'],
-  watched: [{ match: /^quality\/baselines\/([^/]+)\.json$/, label: (m) => m[1], renames: true }],
+  roots: [GATES_FILE, 'quality/baselines', 'eslint-suppressions.json'],
+  watched: [
+    { match: /^quality\/baselines\/([^/]+)\.json$/, label: (m) => m[1], renames: true },
+    // ESLint bulk suppressions (G4, step 6.155): { file: { rule: { count } } }; a count only falls.
+    { match: /^eslint-suppressions\.json$/, label: () => 'reuse', renames: true },
+  ],
   rules: {},
   soft: () => false,
 };

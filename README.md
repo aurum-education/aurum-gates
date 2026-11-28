@@ -131,6 +131,22 @@ Rules that fail in the repo's mode: `wait-for-timeout`, `real-time-wait`, `force
 them): `bare-tick`, `microtask-or-frame-wait`, `raised-timeout`, `retry-config`. Findings are counted per file and rule. A repo with
 no test file is a broken gate. `loosened-threshold` needs the diff and is not built yet.
 
+## Reuse (`reuse` and `duplication`, G4, step 6.155)
+
+**A. Shared pieces.** `sharedPieces({ repo, severity, live })` from `@jmal1/aurum-gates/reuse` returns an ESLint
+flat-config fragment from `src/shared-pieces.json`: an import outside a piece's one home fails (`@dnd-kit/*` outside
+`packages/content/src/dnd/`, web importing api source or the reverse, engine internals). Add it to the repo's config;
+it is a rule of its own (`aurum-reuse/no-shared-piece-import`), so it never replaces the repo's `no-restricted-imports` settings. Rows are
+`live` when the shared piece has landed; `live: ['<id>']` switches one on early. `severity: 'warn'` is report mode. Record
+today's hits with `eslint --suppress-all` (`eslint-suppressions.json`); `eslint --prune-suppressions` is the tighten step
+(`gates:tighten`). ESLint itself fails a new violation and a suppression that no longer matches; the baseline guard watches
+`eslint-suppressions.json` (allowance label `reuse`). A new row comes in the PR that lands its shared piece.
+
+**B. Duplication.** `jscpd` (a dev dependency of the repo; `.jscpd.json`: `minLines` 12, `minTokens` 120, formats typescript, tsx and javascript, JSON reporter into `reports/jscpd`, ignoring tests,
+`*.d.ts`, `contract/`, `dist/` and the repo's copies by design) writes `reports/jscpd/jscpd-report.json`; `aurum-gates run duplication` counts duplicated lines per top-level
+workspace against `quality/baselines/duplication.json` and writes the table to the job summary. Mode: `duplication` in
+`quality/gates.json` (report for 14 days, then ratchet).
+
 ## PR evidence (`pr-evidence`, step 6.153)
 
 Checks a PR's body and review markers and posts the commit status `pr-evidence` on its head SHA (DS-059 §4.8). It needs
@@ -178,20 +194,21 @@ that name. A tag is never moved.
 
 Moved from `CLAUDE.md` so the always-loaded file stays small (context reduction, 2026-11-27).
 
-| Path                                 | Contents                                                                                                                             |
-| ------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------ |
-| `bin/aurum-gates.mjs`, `src/cli.mjs` | The CLI: `run`, `tighten`, `init`, `baseline-guard`, `pr-evidence`, `flake-record`, `flake-hunt`, `flake-probe`, `regression-proof`  |
-| `src/gate.mjs`                       | Modes, count and ceiling compare, failure message, `runGate`, `finish`                                                               |
-| `src/guard.mjs`                      | The baseline guard engine and its default watched files                                                                              |
-| `src/evidence.mjs`                   | `pr-evidence`: the PR body and review-marker rules, the commit status                                                                |
-| `src/flakes.mjs`                     | `flake-record`: tests that failed then passed between two attempts' JUnit reports, IDs only (G3, step 6.156)                         |
-| `src/hunt.mjs`                       | `flake-hunt`: rerun-passed PR runs to one `flaky` issue per test, IDs only (G3, step 6.156 slice 2)                                  |
-| `src/ledger.mjs`                     | The flaky ledger (`quality/baselines/flaky-ledger.json`): school-day SLO, verdict for the nightly (G3, step 6.156 slice 3)           |
-| `src/probe.mjs`                      | `flake-probe`: changed test files repeated under shuffled seeds on the PR, test ID and seed only (G3, step 6.156 slice 3)            |
-| `src/proof.mjs`                      | `regression-proof`: the named test must fail with an assertion on the base and pass on the head (G2, step 6.154)                     |
-| `src/sast.mjs`, `sast/rules/`        | The `sast` gate (Semgrep with our own rules, `sast-issues`) and the rules with their test cases                                      |
-| `src/tighten.mjs`                    | `tighten`: baselines move down only                                                                                                  |
-| `src/eslint.mjs`, `src/gates/`       | The ban-list ESLint config (`bans()`), the `lint-bans` and `suppressions` gates, and the registry of gates (each gate step adds one) |
-| `test/`, `test/fixtures/`            | Tests (`node:test`) and the fixture repo root                                                                                        |
-| `docs/adr/`                          | Repo-local ADRs                                                                                                                      |
-| `.github/workflows/`                 | `pr.yml` (checks, install probe), `pr-evidence.yml` (the `pr-evidence` status), `release.yml` (tags `vX.Y.Z` from `main`)            |
+| Path                                      | Contents                                                                                                                             |
+| ----------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------ |
+| `bin/aurum-gates.mjs`, `src/cli.mjs`      | The CLI: `run`, `tighten`, `init`, `baseline-guard`, `pr-evidence`, `flake-record`, `flake-hunt`, `flake-probe`, `regression-proof`  |
+| `src/gate.mjs`                            | Modes, count and ceiling compare, failure message, `runGate`, `finish`                                                               |
+| `src/guard.mjs`                           | The baseline guard engine and its default watched files                                                                              |
+| `src/evidence.mjs`                        | `pr-evidence`: the PR body and review-marker rules, the commit status                                                                |
+| `src/flakes.mjs`                          | `flake-record`: tests that failed then passed between two attempts' JUnit reports, IDs only (G3, step 6.156)                         |
+| `src/hunt.mjs`                            | `flake-hunt`: rerun-passed PR runs to one `flaky` issue per test, IDs only (G3, step 6.156 slice 2)                                  |
+| `src/ledger.mjs`                          | The flaky ledger (`quality/baselines/flaky-ledger.json`): school-day SLO, verdict for the nightly (G3, step 6.156 slice 3)           |
+| `src/probe.mjs`                           | `flake-probe`: changed test files repeated under shuffled seeds on the PR, test ID and seed only (G3, step 6.156 slice 3)            |
+| `src/proof.mjs`                           | `regression-proof`: the named test must fail with an assertion on the base and pass on the head (G2, step 6.154)                     |
+| `src/sast.mjs`, `sast/rules/`             | The `sast` gate (Semgrep with our own rules, `sast-issues`) and the rules with their test cases                                      |
+| `src/tighten.mjs`                         | `tighten`: baselines move down only                                                                                                  |
+| `src/reuse.mjs`, `src/shared-pieces.json` | The shared-pieces table and its ESLint fragment `sharedPieces()` (G4, step 6.155); `src/gates/duplication.mjs` is the jscpd ratchet  |
+| `src/eslint.mjs`, `src/gates/`            | The ban-list ESLint config (`bans()`), the `lint-bans` and `suppressions` gates, and the registry of gates (each gate step adds one) |
+| `test/`, `test/fixtures/`                 | Tests (`node:test`) and the fixture repo root                                                                                        |
+| `docs/adr/`                               | Repo-local ADRs                                                                                                                      |
+| `.github/workflows/`                      | `pr.yml` (checks, install probe), `pr-evidence.yml` (the `pr-evidence` status), `release.yml` (tags `vX.Y.Z` from `main`)            |
