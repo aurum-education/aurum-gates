@@ -16,7 +16,7 @@ Moving Semgrep is its own PR (README "SAST"). Only when a Semgrep fix or CVE nee
 
 ## Steps
 
-1. Change `SEMGREP_VERSION` at `.github/workflows/sast.yml:24`. Both jobs read it through the `pip install` lines (`sast.yml:41` and `sast.yml:70`).
+1. Change `SEMGREP_VERSION` at `.github/workflows/sast.yml:24`. Both jobs read it through the `pip install` lines (`sast.yml:41` and `sast.yml:66`).
 2. `semgrep --test --config sast/rules sast/rules` must pass on the new version. Edit a rule or fixture only if a rule really changed meaning.
 3. `node bin/aurum-gates.mjs run sast`.
 4. Run run-gates-local-checks; one PR. Bump `package.json:3` only if rule behaviour changed.
