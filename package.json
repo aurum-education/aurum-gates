@@ -1,6 +1,6 @@
 {
   "name": "@jmal1/aurum-gates",
-  "version": "1.11.0",
+  "version": "1.12.0",
   "description": "Aurum quality gate mechanics: modes, shrink-only baselines, the failure message and the baseline guard (DS-059 §4.1).",
   "license": "UNLICENSED",
   "type": "module",
@@ -16,7 +16,8 @@
     "./gate": "./src/gate.mjs",
     "./guard": "./src/guard.mjs",
     "./sast": "./src/sast.mjs",
-    "./eslint": "./src/eslint.mjs"
+    "./eslint": "./src/eslint.mjs",
+    "./reuse": "./src/reuse.mjs"
   },
   "files": [
     "bin",
@@ -35,6 +36,7 @@
     "check:honest-tests": "node bin/aurum-gates.mjs run honest-tests"
   },
   "devDependencies": {
+    "eslint": "9.39.5",
     "prettier": "3.9.10"
   }
 }
