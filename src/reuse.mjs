@@ -20,7 +20,7 @@ const globToRegExp = (glob) =>
           .map((p) => p.replace(/[.+?^${}()|[\]\\]/g, '\\$&').replace(/\*/g, '[^/]*'))
           .join('.*'),
       )
-      .join('(?:.*/)?')}$`,
+      .join('(?:.*/)?')}(?:/.*)?$`, // gitignore-like: a pattern also covers what is beneath it
   );
 
 const rule = {

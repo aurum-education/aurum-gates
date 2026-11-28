@@ -55,6 +55,15 @@ describe('sharedPieces', () => {
     assert.deepEqual(lint(config, "import _ from 'lodash';", 'packages/data/a.ts'), []);
     assert.deepEqual(lint(config, DND, 'packages/data/a.ts'), ['aurum-reuse/no-shared-piece-import']);
   });
+  it('covers what is beneath a listed path', () => {
+    const web = sharedPieces({ repo: 'web' });
+    for (const from of ['@aurum-education/aurum-engine/src/grading/score', '@dnd-kit/sortable/dist/x'])
+      assert.deepEqual(
+        lint(web, `import x from '${from}';`, 'apps/a.ts'),
+        ['aurum-reuse/no-shared-piece-import'],
+        from,
+      );
+  });
   it('sees export-from, dynamic import and require', () => {
     const web = sharedPieces({ repo: 'web' });
     for (const code of ["export * from '@dnd-kit/core';", "import('@dnd-kit/core');", "require('@dnd-kit/core');"])
