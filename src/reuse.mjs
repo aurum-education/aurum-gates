@@ -9,29 +9,52 @@ import { readFileSync } from 'node:fs';
 export const PIECES = JSON.parse(readFileSync(new URL('./shared-pieces.json', import.meta.url), 'utf8')).rows;
 
 const SOURCE = ['**/*.{js,jsx,mjs,cjs,ts,tsx,mts,cts}'];
-// A glob of `*` (one path part) and `**` (any depth) as a regexp, e.g. `@dnd-kit/*` or `**/aurum-api/src/**`.
-const globToRegExp = (glob) =>
-  // nosemgrep: aurum.non-literal-regexp -- every literal character of the glob is escaped below
-  new RegExp(
-    `^${glob
-      .split('**/')
-      .map((part) =>
-        part
-          .split('**')
-          .map((p) => p.replace(/[.+?^${}()|[\]\\]/g, '\\$&').replace(/\*/g, '[^/]*'))
-          .join('.*'),
-      )
-      .join('(?:.*/)?')}(?:/.*)?$`, // gitignore-like: a pattern also covers what is beneath it
-  );
+// A glob of `*` (one path part) and `**` (any depth) as a matcher, e.g. `@dnd-kit/*` or `**/aurum-api/src/**`. A pattern
+// also covers what is beneath it (gitignore-like). No RegExp is built from the glob, so a hostile glob cannot backtrack
+// in the regexp engine. shortcut: plain backtracking, fine for the few short globs of shared-pieces.json; memoize if a glob ever holds many stars.
+const tokens = (glob) => {
+  const out = [];
+  for (let i = 0; i < glob.length;) {
+    if (glob.startsWith('**/', i)) (out.push({ t: 'dirs' }), (i += 3));
+    else if (glob.startsWith('**', i)) (out.push({ t: 'any' }), (i += 2));
+    else if (glob[i] === '*') (out.push({ t: 'seg' }), (i += 1));
+    else (out.push({ t: 'lit', c: glob[i] }), (i += 1));
+  }
+  return out;
+};
+
+export const globMatcher = (glob) => {
+  const toks = tokens(glob);
+  const match = (ti, s, si) => {
+    if (ti === toks.length) return si === s.length || s[si] === '/';
+    const k = toks[ti];
+    if (k.t === 'lit') return s[si] === k.c && match(ti + 1, s, si + 1);
+    if (k.t === 'seg') {
+      for (let j = si; ; j++) {
+        if (match(ti + 1, s, j)) return true;
+        if (j >= s.length || s[j] === '/') return false;
+      }
+    }
+    if (k.t === 'any') {
+      for (let j = si; j <= s.length; j++) if (match(ti + 1, s, j)) return true;
+      return false;
+    }
+    // dirs: nothing, or any run of path parts ending in `/`
+    if (match(ti + 1, s, si)) return true;
+    for (let j = si + 1; j <= s.length; j++) if (s[j - 1] === '/' && match(ti + 1, s, j)) return true;
+    return false;
+  };
+  return (source) => match(0, source, 0);
+};
 
 const rule = {
   meta: { type: 'problem', schema: [{ type: 'object' }], messages: { piece: '{{ id }}: use {{ use }}. DS-059 §4.5.' } },
   create(context) {
-    const rows = (context.options[0]?.rows ?? []).map((r) => ({ ...r, matchers: r.imports.map(globToRegExp) }));
+    const rows = (context.options[0]?.rows ?? []).map((r) => ({ ...r, matchers: r.imports.map(globMatcher) }));
     const check = (node, source) => {
       if (typeof source !== 'string') return;
       for (const r of rows)
-        if (r.matchers.some((m) => m.test(source))) context.report({ node, messageId: 'piece', data: r });
+        if (r.matchers.some((m) => m(source))) context.report({ node, messageId: 'piece', data: r });
     };
     return {
       ImportDeclaration: (n) => check(n, n.source.value),
