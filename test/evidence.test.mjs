@@ -6,7 +6,8 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { after, describe, it } from 'node:test';
-import { evaluate, globToRegExp, markersOf, statusOf } from '../src/evidence.mjs';
+import { evaluate, markersOf, statusOf } from '../src/evidence.mjs';
+import { globMatcher } from '../src/glob.mjs';
 import { main } from '../src/cli.mjs';
 
 const ATTRIBUTION = `<!-- claude-projects-attribution: {"github_login":"jmal1"} -->\n_Requested by **Dana** · [project thread](https://claude.ai/code/project/x)_\n`;
@@ -157,11 +158,11 @@ describe('markers and globs', () => {
     ]);
   });
   it('turns the visible-path globs into patterns', () => {
-    const r = globToRegExp('apps/*/src/**/*.{tsx,css}');
-    assert.equal(r.test('apps/teacher/src/a/b.tsx'), true);
-    assert.equal(r.test('apps/teacher/src/b.css'), true);
-    assert.equal(r.test('apps/teacher/src/b.ts'), false);
-    assert.equal(globToRegExp('packages/ui/**').test('packages/ui/a/b.ts'), true);
+    const r = globMatcher('apps/*/src/**/*.{tsx,css}');
+    assert.equal(r('apps/teacher/src/a/b.tsx'), true);
+    assert.equal(r('apps/teacher/src/b.css'), true);
+    assert.equal(r('apps/teacher/src/b.ts'), false);
+    assert.equal(globMatcher('packages/ui/**')('packages/ui/a/b.ts'), true);
   });
 });
 
