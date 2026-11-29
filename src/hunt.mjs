@@ -70,7 +70,8 @@ export async function hunt({ gh, repo, workflow = 'pr.yml', since, dryRun = fals
         const names = artifacts.filter(
           (x) =>
             !x.expired &&
-            (x.name === `test-reports-attempt-${n}` || new RegExp(`^e2e-junit-shard-\\d+-attempt-${n}$`).test(x.name)),
+            (x.name === `test-reports-attempt-${n}` ||
+              /^e2e-junit-shard-\d+-attempt-(\d+)$/.exec(x.name)?.[1] === String(n)),
         );
         const xmls = [];
         for (const a of names)

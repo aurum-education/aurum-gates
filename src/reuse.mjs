@@ -11,6 +11,7 @@ export const PIECES = JSON.parse(readFileSync(new URL('./shared-pieces.json', im
 const SOURCE = ['**/*.{js,jsx,mjs,cjs,ts,tsx,mts,cts}'];
 // A glob of `*` (one path part) and `**` (any depth) as a regexp, e.g. `@dnd-kit/*` or `**/aurum-api/src/**`.
 const globToRegExp = (glob) =>
+  // nosemgrep: aurum.non-literal-regexp -- every literal character of the glob is escaped below
   new RegExp(
     `^${glob
       .split('**/')
