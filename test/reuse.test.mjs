@@ -9,7 +9,7 @@ import { Linter } from 'eslint';
 import { main } from '../src/cli.mjs';
 import { find, summary, workspaceOf } from '../src/gates/duplication.mjs';
 import { guard } from '../src/guard.mjs';
-import { PIECES, globMatcher, sharedPieces } from '../src/reuse.mjs';
+import { PIECES, sharedPieces } from '../src/reuse.mjs';
 
 const lint = (config, code, filename) =>
   new Linter({ configType: 'flat' })
@@ -154,27 +154,5 @@ describe('baseline guard and eslint-suppressions.json', () => {
   });
   it('labels the allowance line reuse', () => {
     assert.equal(run(file(1), file(2))[0].label, 'reuse');
-  });
-});
-
-describe('globMatcher', () => {
-  it('`*` is one path part, `**` any depth, and a match covers what is beneath', () => {
-    const one = globMatcher('@dnd-kit/*');
-    assert.deepEqual(
-      [one('@dnd-kit/sortable'), one('@dnd-kit/sortable/x'), one('@dnd-kit'), one('@dnd-kitx/a')],
-      [true, true, false, false],
-    );
-    const deep = globMatcher('**/aurum-api/src/**');
-    assert.deepEqual(
-      [deep('../../aurum-api/src/a'), deep('aurum-api/src/'), deep('aurum-api/srcx')],
-      [true, true, false],
-    );
-    assert.equal(globMatcher('x/**/y')('x/a/b/y/z'), true);
-  });
-  it('treats every other character as literal', () => {
-    assert.deepEqual(
-      [globMatcher('a.b')('a.b'), globMatcher('a.b')('aXb'), globMatcher('(a)+')('(a)+')],
-      [true, false, true],
-    );
   });
 });

@@ -10,6 +10,7 @@
 import { spawnSync } from 'node:child_process';
 import { appendFileSync, existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { globMatcher } from './glob.mjs';
 import { EXIT_BROKEN, message, modeOf } from './gate.mjs';
 
 export const GATE = 'pr-evidence';
@@ -71,34 +72,7 @@ export const RULES = {
   },
 };
 
-// nosemgrep: aurum.non-literal-regexp -- `re` is one of this file's own pattern strings, never PR text
-const line = (body, re) => new RegExp(re, 'm').exec(body);
-
-/** Patterns like `apps/*\/src/**\/*.{tsx,css}` as a RegExp: `**` any depth, `*` within a folder, `{a,b}` a choice. */
-export function globToRegExp(glob) {
-  let out = '';
-  let depth = 0;
-  for (let i = 0; i < glob.length; i++) {
-    const c = glob[i];
-    if (glob.startsWith('**/', i)) {
-      out += '(?:.*/)?';
-      i += 2;
-    } else if (glob.startsWith('**', i)) {
-      out += '.*';
-      i += 1;
-    } else if (c === '*') out += '[^/]*';
-    else if (c === '{') {
-      depth++;
-      out += '(?:';
-    } else if (c === '}' && depth) {
-      depth--;
-      out += ')';
-    } else if (c === ',' && depth) out += '|';
-    else out += c.replace(/[.+?^$()|[\]\\]/g, '\\$&');
-  }
-  // nosemgrep: aurum.non-literal-regexp -- every literal character of the glob is escaped above
-  return new RegExp(`^${out}$`);
-}
+const line = (body, re) => re.exec(body);
 
 /** Markers of PR comments, oldest first: `{ kind, verdict, sha, rest }` from a comment's first line, reviewers' only. */
 export function markersOf(comments) {
@@ -116,7 +90,7 @@ export function markersOf(comments) {
  * `headPatchId`, `visible(file)`. Returns `{ findings: [{ rule, where, detail }], notes: [string], exempt? }`.
  */
 export function evaluate({ body = '', bot = false, files, specs = [], markers, patchIdOf, headPatchId, visible }) {
-  const exempt = line(body, '^evidence-exempt: (\\S.*)$');
+  const exempt = line(body, /^evidence-exempt: (\S.*)$/m);
   if (bot) return { findings: [], notes: [], exempt: 'bot author' };
   if (exempt) return { findings: [], notes: [], exempt: exempt[1] };
   const findings = [];
@@ -124,11 +98,11 @@ export function evaluate({ body = '', bot = false, files, specs = [], markers, p
   const notes = [];
 
   if (!ATTRIBUTION.test(body)) add('attribution', 'The body does not start with the two attribution lines');
-  const type = line(body, '^type: (\\S+)\\s*$')?.[1];
+  const type = line(body, /^type: (\S+)\s*$/m)?.[1];
   if (!TYPES.includes(type)) add('type', type ? `"${type}" is not one of ${TYPES.join(', ')}` : 'No `type:` line');
-  if (type !== 'log' && !line(body, '^step: (?!X\\.Y\\b)\\S')) add('step', 'No `step:` line');
+  if (type !== 'log' && !line(body, /^step: (?!X\.Y\b)\S/m)) add('step', 'No `step:` line');
   if (type === 'fix') {
-    const test = line(body, '^regression-test: (.+)$')?.[1].trim();
+    const test = line(body, /^regression-test: (.+)$/m)?.[1].trim();
     const none = /^none — \S/.test(test ?? '');
     const path = test?.split('::')[0].trim();
     if (none) notes.push(`regression-test: ${test}`);
@@ -138,7 +112,7 @@ export function evaluate({ body = '', bot = false, files, specs = [], markers, p
 
   const needsGuide = type === 'feature' && files.some(visible);
   if (needsGuide) {
-    const guide = line(body, '^guide: (.+)$')?.[1].trim();
+    const guide = line(body, /^guide: (.+)$/m)?.[1].trim();
     if (!guide || !/^(?:[a-z]+\/[a-z0-9-]+|none — \S.*)$/.test(guide))
       add('guide', guide ? `"${guide}" is not a guide slug or a "none — reason"` : 'No `guide:` line');
     else if (guide.startsWith('none')) notes.push(`guide: ${guide}`);
@@ -326,8 +300,8 @@ export async function run(
     const visibleFile = join(root, 'quality/visible-paths.json');
     const globs = existsSync(visibleFile) ? JSON.parse(readFileSync(visibleFile, 'utf8')) : [];
     if (!Array.isArray(globs)) throw new Error('quality/visible-paths.json must be a list of globs');
-    const regs = globs.map(globToRegExp);
-    const visible = (file) => regs.some((r) => r.test(file));
+    const matchers = globs.map((g) => globMatcher(g));
+    const visible = (file) => matchers.some((m) => m(file));
     const api = makeApi({ token, repo, fetch, sleep });
     const targetUrl = run ? `${server ?? 'https://github.com'}/${repo}/actions/runs/${run}` : undefined;
     const prs = all ? await pages(api, '/pulls?state=open') : [await api(`/pulls/${number}`)];
