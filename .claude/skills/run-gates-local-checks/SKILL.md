@@ -23,7 +23,7 @@ Before every push in aurum-gates. CI (`.github/workflows/pr.yml:33-38`) runs the
 4. `pnpm test` (node:test; writes `reports/junit.xml`; about 11 s, 209 tests on 2026-11-28)
 5. `pnpm check:no-skips` (must run AFTER `pnpm test`; reads the JUnit report)
 6. Only if `sast/rules/` changed: `pnpm test:rules` (`semgrep --test --config sast/rules sast/rules`)
-7. Only for a PR: `node bin/aurum-gates.mjs baseline-guard --base HEAD^1` (this repo has no baselines; it proves the command runs)
+7. Only for a PR: `node bin/aurum-gates.mjs baseline-guard --base HEAD^1` (proves the guard runs; the `quality/baselines/sast.json` count must not rise)
 
 ## Verify
 

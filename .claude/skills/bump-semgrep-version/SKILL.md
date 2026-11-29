@@ -12,15 +12,15 @@ Moving Semgrep is its own PR (README "SAST"). Only when a Semgrep fix or CVE nee
 ## Preconditions
 
 - Semgrep installable locally (WSL or Linux): `pip install "semgrep==<new>"`.
-- Current pin: `SEMGREP_VERSION` at `.github/workflows/sast.yml:24` (1.187.0 on 2026-11-28; same value in every consumer).
+- Current pin: `SEMGREP_VERSION` at `.github/workflows/sast.yml:25` (1.187.0 on 2026-11-28; same value in every consumer, where it is line 24).
 
 ## Steps
 
-1. Change `SEMGREP_VERSION` at `.github/workflows/sast.yml:24`. Both jobs read it through the `pip install` lines (`sast.yml:41` and `sast.yml:66`).
+1. Change `SEMGREP_VERSION` at `.github/workflows/sast.yml:25`. Both jobs read it through the `pip install` lines (`sast.yml:41` and `sast.yml:66`).
 2. `semgrep --test --config sast/rules sast/rules` must pass on the new version. Edit a rule or fixture only if a rule really changed meaning.
 3. `node bin/aurum-gates.mjs run sast`.
 4. Run run-gates-local-checks; one PR. Bump `package.json:3` only if rule behaviour changed.
-5. Consumers: `git grep -n SEMGREP_VERSION` in api, engine, infra, site, web; set the same value at `.github/workflows/sast.yml:24`. One small PR each, together with a gates roll if a tag is also bumped.
+5. Consumers: `git grep -n SEMGREP_VERSION` in api, engine, infra, site, web; set the same value at `.github/workflows/sast.yml:24` (pip lines 41 and 70 there). One small PR each, together with a gates roll if a tag is also bumped.
 
 ## Verify
 

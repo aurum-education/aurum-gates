@@ -22,7 +22,9 @@ Part A: release (aurum-gates)
 1. The push to main runs `.github/workflows/release.yml`: format, honest-tests, test, no-skips, then it tags `vX.Y.Z` (lines 35-50). Watch ONE run: `gh run watch <id> --interval 60`.
 2. Confirm: `git ls-remote --tags origin "vX.Y.Z"` prints a ref, and `curl -sI https://codeload.github.com/aurum-education/aurum-gates/tar.gz/refs/tags/vX.Y.Z | head -1` shows `200`.
 
-Part B: roll, one PR per consumer (api, web, engine, infra, site), fresh worktree from origin/main 3. Find every pin: `git grep -n "aurum-gates/tar.gz" -- . ':!pnpm-lock.yaml'` and `git grep -n "GATES_TAG"`. Expect in every repo:
+Part B: roll, one PR per consumer (api, web, engine, infra, site), fresh worktree from origin/main
+
+3. Find every pin: `git grep -n "aurum-gates/tar.gz" -- . ':!pnpm-lock.yaml'` and `git grep -n "GATES_TAG"`. Expect in every repo:
 
 - `package.json`: dependency `@jmal1/aurum-gates` (the one `pnpm install` uses)
 - `.github/workflows/sast.yml`: env `GATES_TAG` (line 25; used at lines 45 and 74)
