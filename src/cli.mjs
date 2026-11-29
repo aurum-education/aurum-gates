@@ -110,7 +110,7 @@ export async function main(argv, { root = process.cwd(), gates = GATES, hunter, 
     return { code, summary, text: [...lines, summary].join('\n') };
   }
   if (command === 'flake-probe') return runProbe(root, argv.slice(1), { exec: runner });
-  if (command === 'regression-proof') return runProof(root, argv.slice(1), { exec: runner });
+  if (command === 'regression-proof') return runProof(root, argv.slice(1), { runTest: runner });
   if (command === 'pr-evidence') return runEvidence(root, argv.slice(1));
   if (command !== 'run' && command !== 'tighten' && command !== 'init')
     return broken(command ? `unknown command "${command}"` : 'no command');

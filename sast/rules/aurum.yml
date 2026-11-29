@@ -38,11 +38,15 @@ rules:
     patterns:
       - pattern-either:
           - patterns:
-              - pattern-either:
-                  - pattern: exec($CMD, ...)
-                  - pattern: execSync($CMD, ...)
+              - pattern: exec($CMD, ...)
               - pattern-inside: |
-                  import {..., $F, ...} from "$MOD";
+                  import {..., exec, ...} from "$MOD";
+                  ...
+              - metavariable-regex: { metavariable: $MOD, regex: '^(node:)?child_process$' }
+          - patterns:
+              - pattern: execSync($CMD, ...)
+              - pattern-inside: |
+                  import {..., execSync, ...} from "$MOD";
                   ...
               - metavariable-regex: { metavariable: $MOD, regex: '^(node:)?child_process$' }
           - patterns:

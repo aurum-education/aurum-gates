@@ -27,6 +27,9 @@ execSync(x);
 cp.exec('ls -l');
 // ok: aurum.child-process-shell
 cp.execFile('ls', [x]);
+const seam = ({ exec }: { exec: (s: string) => void }) =>
+  // ok: aurum.child-process-shell
+  exec(x);
 
 // ruleid: aurum.child-process-spawn-shell
 cp.spawn('ls', [x], { shell: true });

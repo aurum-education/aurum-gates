@@ -159,24 +159,24 @@ function onBase({ root, base, revert }, fn) {
   }
 }
 
-/** Failures `{ where, rule, detail }`. `exec(runner, path, name)` returns `{ status, report }`. */
-export function prove({ root, base, runner, test, exec }) {
+/** Failures `{ where, rule, detail }`. `runTest(runner, path, name)` returns `{ status, report }`. */
+export function prove({ root, base, runner, test, runTest }) {
   test = { ...test, path: test.path.replace(/^\.\//, '') };
   const where = `${test.path}::${test.name}`;
   const { revert } = changes({ root, base, test: test.path });
   const outcome = (r) => (r.timedOut ? 'timeout' : r.report ? classify(runner, r.report) : 'error');
-  const onBaseOutcome = onBase({ root, base, revert }, () => outcome(exec(runner, test.path, test.name)));
+  const onBaseOutcome = onBase({ root, base, revert }, () => outcome(runTest(runner, test.path, test.name)));
   const failures = [];
   if (onBaseOutcome === 'passed') failures.push({ where, rule: 'passes-on-base', detail: 'it passes on the base' });
   else if (onBaseOutcome !== 'assertion')
     failures.push({ where, rule: 'not-run-on-base', detail: `on the base it ended as: ${onBaseOutcome}` });
-  const head = outcome(exec(runner, test.path, test.name));
+  const head = outcome(runTest(runner, test.path, test.name));
   if (head !== 'passed') failures.push({ where, rule: 'fails-on-head', detail: `on the head it ended as: ${head}` });
   return failures;
 }
 
-/** The command: `regression-proof --test "<path>::<name>" [--base <ref>] [--runner vitest|playwright]`. `exec` is the test seam. */
-export async function run(root, args, { exec } = {}) {
+/** The command: `regression-proof --test "<path>::<name>" [--base <ref>] [--runner vitest|playwright]`. `runTest` is the test seam. */
+export async function run(root, args, { runTest } = {}) {
   const opt = (n, d) => (args.includes(`--${n}`) ? args[args.indexOf(`--${n}`) + 1] : d);
   return runGate({
     gate: 'regression-proof',
@@ -194,7 +194,7 @@ export async function run(root, args, { exec } = {}) {
       // The proof rewrites the working tree and ends with `git reset --hard`: CI only, never over local work.
       if (git(root, ['status', '--porcelain']).trim()) throw new Error('the working tree has uncommitted changes');
       const base = git(root, ['merge-base', opt('base', 'origin/main'), 'HEAD']).trim();
-      return prove({ root, base, runner, test, exec: exec ?? execRunner(root) });
+      return prove({ root, base, runner, test, runTest: runTest ?? execRunner(root) });
     },
   });
 }
