@@ -1,6 +1,6 @@
 // A glob as a matcher, with no RegExp built from it: `*` is within one path part, `**` any depth, `**/` any run of parts
 // (or none), `{a,b}` a choice. `beneath` also matches what is under a match (gitignore-like). The match walks the path once
-// holding the set of glob positions it can be at, so it takes at most (glob length x path length) steps for one glob.
+// holding the set of glob positions it can be at, so each brace alternative takes at most (its length x path length) steps; a glob with braces is the sum over its alternatives.
 // shortcut: `{a,b}` is expanded up front (2^braces globs); fine for the few globs in repo config, never for input.
 // `**/` first (leftmost), then `**` in what is left, then `*`: so `***/` is `*` then `**/`.
 const tokens = (glob) =>
