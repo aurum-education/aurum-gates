@@ -67,8 +67,7 @@ export function compareCounts({ baseline, found, file }) {
     const [where, rule] = JSON.parse(key);
     const b = was.get(key) ?? 0;
     const n = now.get(key) ?? 0;
-    if (n > b)
-      failures.push({ where, rule, detail: `Baseline ${b}, now ${n} (+${n - b}: this change added a finding)` });
+    if (n > b) failures.push({ where, rule, detail: `Baseline ${b}, now ${n} (+${n - b} over the baseline)` });
     else if (n < b) failures.push({ where, rule, detail: `Baseline ${b}, now ${n}: lower ${file} to ${n}` });
   }
   return failures;
