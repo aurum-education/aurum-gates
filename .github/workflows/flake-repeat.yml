@@ -1,13 +1,11 @@
 name: CI · Flake repeat
 run-name: CI · Flake repeat x5
 # Owner confidence plan (2026-11-29): run the full suite 5 times from main, no reruns. A red repeat is an issue and a root-cause
-# fix, never a retry. Manual only; same runners as pr.yml (the Docker pool when the pool switch is on, so no billed minutes).
-# Not the nightly flake-hunt.yml, which only reads past PR runs.
+# fix, never a retry. Manual only; ubuntu-slim as pr.yml (hosted, one billed minute each).
 on:
   workflow_dispatch:
 permissions:
   contents: read
-  packages: read
 jobs:
   repeat:
     name: suite #${{ matrix.repeat }}
