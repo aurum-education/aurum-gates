@@ -77,7 +77,7 @@ describe('counts, two-way', () => {
         '  Why:   text must be readable. REQ-ACC-001.',
         '  Fix:   use a token with enough contrast.',
         '  Allow: none for this rule.',
-        '  Mode:  ratchet. Baseline 5, now 6 (+1: this change added a finding)',
+        '  Mode:  ratchet. Baseline 5, now 6 (+1 over the baseline)',
         'GATE demo-ratchet: 1 finding(s), 1 failing.',
       ].join('\n'),
     );
@@ -91,7 +91,7 @@ describe('counts, two-way', () => {
 
   it('counts a pair the baseline lacks from 0 and a pair the run no longer finds to 0', () => {
     assert.deepEqual(compareCounts({ baseline: {}, found: { a: { r: 2 } }, file: 'b.json' }), [
-      { where: 'a', rule: 'r', detail: 'Baseline 0, now 2 (+2: this change added a finding)' },
+      { where: 'a', rule: 'r', detail: 'Baseline 0, now 2 (+2 over the baseline)' },
     ]);
     assert.deepEqual(compareCounts({ baseline: { a: { r: 2 } }, found: {}, file: 'b.json' }), [
       { where: 'a', rule: 'r', detail: 'Baseline 2, now 0: lower b.json to 0' },
@@ -101,7 +101,7 @@ describe('counts, two-way', () => {
   it('allows nothing in enforce and reads no baseline there', async () => {
     const result = await countGate('demo-enforce', counts(5), 'quality/baselines/none.json');
     assert.equal(result.code, EXIT_FINDINGS);
-    assert.ok(result.text.includes('  Mode:  enforce. Baseline 0, now 5 (+5: this change added a finding)'));
+    assert.ok(result.text.includes('  Mode:  enforce. Baseline 0, now 5 (+5 over the baseline)'));
     assert.equal((await countGate('demo-enforce', {}, 'quality/baselines/none.json')).code, 0);
   });
 });
@@ -201,7 +201,7 @@ describe('report mode', () => {
   it('prints a finding and exits 0', async () => {
     const result = await countGate('demo-report', counts(6));
     assert.equal(result.code, 0);
-    assert.ok(result.text.includes('  Mode:  report. Baseline 5, now 6 (+1: this change added a finding)'));
+    assert.ok(result.text.includes('  Mode:  report. Baseline 5, now 6 (+1 over the baseline)'));
     assert.ok(result.text.includes('GATE demo-report: 1 finding(s), 0 failing.'));
   });
 
