@@ -1,0 +1,29 @@
+name: CI · Flake repeat
+run-name: CI · Flake repeat x5
+# Owner confidence plan (2026-11-29): run the full suite 5 times from main, no reruns. A red repeat is an issue and a root-cause
+# fix, never a retry. Manual only; same runners as pr.yml (the Docker pool when the pool switch is on, so no billed minutes).
+# Not the nightly flake-hunt.yml, which only reads past PR runs.
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+  packages: read
+jobs:
+  repeat:
+    name: suite #${{ matrix.repeat }}
+    runs-on: ubuntu-slim # as pr.yml
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      max-parallel: 4
+      matrix:
+        repeat: [1, 2, 3, 4, 5]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: pnpm/action-setup@ea17c68df8912ef543352723c149a84f56e3d413 # v6.1.0
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm test
