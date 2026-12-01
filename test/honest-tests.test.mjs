@@ -188,6 +188,10 @@ ${dated}`,
     assert.deepEqual(hits("it('a', async () => {\n  x();\n}, 30_000); " + why), {});
     assert.deepEqual(hits(`${why}\ntest('a', { time` + 'out: 60000 }, async () => {});'), {});
     assert.deepEqual(hits("it('a', async () => {\n  x();\n  // real-work: slow\n}, 30_000);"), { 'raised-timeout': 1 });
+    const inBody = (why) => hits(`it('a', async () => {\n  x();\n  // real-work: ${why}\n}, 30_000);`);
+    assert.deepEqual(inBody('x' + ' '.repeat(9)), { 'raised-timeout': 1 }, 'padding is not a reason');
+    assert.deepEqual(inBody('nine char'), { 'raised-timeout': 1 }, '9 characters');
+    assert.deepEqual(inBody('ten chars!!'), {}, '10 or more characters');
     const c = (text) => hits(text, 'vitest.config.ts');
     assert.deepEqual(c(`export default { test: {\n  ${why}\n  testTimeout: 20000,\n} };`), {});
     assert.deepEqual(c('export default { test: {\n  testTimeout: 20000,\n} };'), { 'raised-timeout': 1 });
