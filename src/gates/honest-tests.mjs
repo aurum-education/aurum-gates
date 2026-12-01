@@ -18,6 +18,10 @@ const TIMERS = '(?:runOnlyPendingTimers|advanceTimersToNextTimer)(?:Async)?';
 const CLOCK_FROZEN =
   /\b(?:useFakeTimers|setSystemTime|mockdate|MockDate)\b|\bmock\.timers\.enable\b|\bclock\.(?:install|setFixedTime|setSystemTime)\b/;
 const DATE_LITERAL = /['"`]20\d\d-\d\d-\d\d/;
+// A raised timeout that real work needs (crypto, an emulator, a live service): a comment with the reason, on the line above or the same line.
+const REAL_WORK = /\/\/\s*real-work:\s*\S.{8,}\S/;
+const REAL_WORK_ALLOW =
+  'a `// real-work: <why this takes this long>` comment (10+ characters) on the line above or the same line.';
 const SPEC_ALLOW = 'a `// spec: <ID> §<n>` comment on the line above, naming the spec that allows it.';
 
 export const HONEST_RULES = {
@@ -63,7 +67,8 @@ export const HONEST_RULES = {
   },
   'raised-timeout': {
     why: 'a larger timeout makes a slow or racing test pass. DS-059 §4.2.',
-    fix: 'fix why the test is slow; a real-work cause is recorded in the baseline.',
+    fix: 'fix why the test is slow; if real work needs the time, say so in a real-work comment.',
+    allow: REAL_WORK_ALLOW,
     reportOnly: true,
   },
   'retry-config': {
@@ -113,7 +118,7 @@ const FILE_RULES = [
   // `{ timeout: N }`, test.setTimeout, vi.setConfig. A timeout on one assertion or action is not a test-level timeout.
   rule(
     'raised-timeout',
-    /^\s*\}\s*,\s*\d[\d_]{3,}\s*\)\s*;?\s*$|\b(?:it|test)(?:\.\w+)*\(\s*(?:'[^'\n]*'|"[^"\n]*"|`[^`\n]*`)\s*,\s*\{\s*timeout\s*:\s*\d|\btest\.setTimeout\s*\(|\bsetConfig\(\s*\{[^}]*testTimeout/gm,
+    /^\s*\}\s*,\s*\d[\d_]{3,}\s*\)\s*;?[^\S\n]*(?:\/\/.*)?$|\b(?:it|test)(?:\.\w+)*\(\s*(?:'[^'\n]*'|"[^"\n]*"|`[^`\n]*`)\s*,\s*\{\s*timeout\s*:\s*\d|\btest\.setTimeout\s*\(|\bsetConfig\(\s*\{[^}]*testTimeout/gm,
   ),
   // Retries set inside a test file: test.describe.configure({ retries: N }) or an options object { retry: N }.
   rule(
@@ -137,6 +142,9 @@ function retries(text) {
   return values.filter((n) => n > 1 || (n >= 1 && !strict)).length;
 }
 
+const lineOf = (text, index) => text.slice(0, index).split('\n').length;
+const realWork = (lines, line) => REAL_WORK.test(lines[line - 2] ?? '') || REAL_WORK.test(lines[line - 1] ?? '');
+
 /** The counts `{ rule: n }` of one file's text. `file` is a path under the repo root with `/` separators. */
 export function scanText(file, text) {
   const n = {};
@@ -147,13 +155,19 @@ export function scanText(file, text) {
       if (r.skip?.(file) || r.unless?.test(text) || (r.when && !r.when.test(text))) continue;
       for (const m of text.matchAll(r.re)) {
         if (r.ignoreBefore?.test(text.slice(Math.max(0, m.index - 160), m.index))) continue;
-        const line = text.slice(0, m.index).split('\n').length;
+        const line = lineOf(text, m.index);
         if (r.spec && SPEC.test(lines[line - 2] ?? '')) continue;
+        if (r.id === 'raised-timeout' && realWork(lines, line)) continue;
         add(r.id);
       }
     }
   if (CONFIG_FILE.test(file)) {
-    for (const r of CONFIG_RULES) add(r.id, [...text.matchAll(r.re)].length);
+    for (const r of CONFIG_RULES)
+      add(
+        r.id,
+        [...text.matchAll(r.re)].filter((m) => r.id !== 'raised-timeout' || !realWork(lines, lineOf(text, m.index)))
+          .length,
+      );
     add('retry-config', retries(text));
   }
   return n;

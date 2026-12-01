@@ -180,6 +180,22 @@ ${dated}`,
     assert.deepEqual(hits('await expect(page.locator("a")).toBeVisible({ time' + 'out: 10000 });'), {});
     assert.deepEqual(hits('items.reduce((a, b) => {\n  return a + b;\n}, 0);'), {});
   });
+  it('accepts a raised timeout that names the real work, and nothing vaguer', () => {
+    const why = '// real-work: 500 Argon2 hashes at 12 ms each';
+    const body = "it('a', async () => {\n  x();\n}, 30_000);";
+    assert.deepEqual(hits(`${why}\n${body}`), { 'raised-timeout': 1 }, 'the comment must sit next to the timeout line');
+    assert.deepEqual(hits("it('a', async () => {\n  x();\n  " + why + '\n}, 30_000);'), {});
+    assert.deepEqual(hits("it('a', async () => {\n  x();\n}, 30_000); " + why), {});
+    assert.deepEqual(hits(`${why}\ntest('a', { time` + 'out: 60000 }, async () => {});'), {});
+    assert.deepEqual(hits("it('a', async () => {\n  x();\n  // real-work: slow\n}, 30_000);"), { 'raised-timeout': 1 });
+    const inBody = (why) => hits(`it('a', async () => {\n  x();\n  // real-work: ${why}\n}, 30_000);`);
+    assert.deepEqual(inBody('x' + ' '.repeat(9)), { 'raised-timeout': 1 }, 'padding is not a reason');
+    assert.deepEqual(inBody('nine char'), { 'raised-timeout': 1 }, '9 characters');
+    assert.deepEqual(inBody('ten chars!!'), {}, '10 or more characters');
+    const c = (text) => hits(text, 'vitest.config.ts');
+    assert.deepEqual(c(`export default { test: {\n  ${why}\n  testTimeout: 20000,\n} };`), {});
+    assert.deepEqual(c('export default { test: {\n  testTimeout: 20000,\n} };'), { 'raised-timeout': 1 });
+  });
   it('flags retries inside a test file', () => {
     assert.deepEqual(hits('test.describe.configure({ retr' + 'ies: 2 });'), { 'retry-config': 1 });
     assert.deepEqual(hits('test.describe.configure({ mode: "serial" });'), {});
