@@ -170,6 +170,19 @@ ${dated}`,
     ])
       assert.deepEqual(hits(code), { 'microtask-or-frame-wait': 1 }, code);
     assert.deepEqual(hits('await findByText("x");'), {});
+    const why = '// real-work: a fake store yields a turn like a network round trip';
+    assert.deepEqual(
+      hits(
+        `${why}
+await new Pro` +
+          'mise((r) => set' +
+          'Immediate(r));',
+      ),
+      {},
+    );
+    assert.deepEqual(hits('await new Pro' + 'mise((r) => set' + 'Immediate(r)); // real-work: slow'), {
+      'microtask-or-frame-wait': 1,
+    });
   });
   it('flags a test-level timeout, not the timeout of one assertion', () => {
     assert.deepEqual(hits("it('a', async () => {\n  x();\n}, 30_000);"), { 'raised-timeout': 1 });
