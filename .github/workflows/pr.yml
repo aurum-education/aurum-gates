@@ -8,10 +8,7 @@ on:
 permissions:
   contents: read
 
-# A newer push to the same PR supersedes this run.
-concurrency:
-  group: pr-${{ github.event.pull_request.number }}
-  cancel-in-progress: true
+# No concurrency group: the first step of the first job supersedes older runs (a late event for an old head must not cancel the current run).
 
 jobs:
   checks:
@@ -20,9 +17,34 @@ jobs:
     permissions:
       contents: read
       pull-requests: read # the PR body, for the baseline guard below
+      actions: write # cancel the runs of older heads
     steps:
+      - name: Supersede older runs
+        # Not a concurrency group: a late event for an older head would cancel the current run (aurum-web#1375). A run
+        # whose head moved stops itself; the current run stops the PR's older runs.
+        if: github.event_name == 'pull_request'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          PR: ${{ github.event.pull_request.number }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          cancel() { gh run cancel "$1" || [ "$(gh run view "$1" --json status --jq .status)" = completed ]; }
+          if [ "$(gh api "repos/$GH_REPO/pulls/$PR" --jq .head.sha)" != "$HEAD_SHA" ]; then
+            echo "::notice::The PR head moved; this run is stale."
+            cancel "$GITHUB_RUN_ID"
+            sleep 120 # the cancel lands asynchronously
+            exit 1
+          fi
+          for status in queued in_progress; do
+            gh api "repos/$GH_REPO/actions/workflows/pr.yml/runs?event=pull_request&status=$status" --paginate \
+              --jq ".workflow_runs[] | select(.id < $GITHUB_RUN_ID and any(.pull_requests[]; .number == $PR)) | .id" |
+              while read -r id; do cancel "$id"; done
+          done
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          persist-credentials: false
           fetch-depth: 2 # the merge commit and its parents: the baseline guard compares with the first parent
       - uses: ./.github/actions/setup
       - run: pnpm format:check
