@@ -18,10 +18,11 @@ const TIMERS = '(?:runOnlyPendingTimers|advanceTimersToNextTimer)(?:Async)?';
 const CLOCK_FROZEN =
   /\b(?:useFakeTimers|setSystemTime|mockdate|MockDate)\b|\bmock\.timers\.enable\b|\bclock\.(?:install|setFixedTime|setSystemTime)\b/;
 const DATE_LITERAL = /['"`]20\d\d-\d\d-\d\d/;
-// A raised timeout that real work needs (crypto, an emulator, a live service): a comment with the reason, on the line above or the same line.
+// A raised timeout, or a turn of the event loop, that real work needs (crypto, an emulator, a live service, a fake's simulated round trip): a comment with the reason, on the line above or the same line.
 const REAL_WORK = /\/\/\s*real-work:\s*\S.{8,}\S/;
 const REAL_WORK_ALLOW =
   'a `// real-work: <why this takes this long>` comment (10+ characters) on the line above or the same line.';
+const REAL_WORK_RULES = new Set(['raised-timeout', 'microtask-or-frame-wait']);
 const SPEC_ALLOW = 'a `// spec: <ID> §<n>` comment on the line above, naming the spec that allows it.';
 
 export const HONEST_RULES = {
@@ -63,6 +64,7 @@ export const HONEST_RULES = {
   'microtask-or-frame-wait': {
     why: 'waiting a microtask or a frame hides a race instead of fixing it. DS-059 §4.2.',
     fix: 'wait for the condition (findBy…, expect.poll) or drive the fake clock.',
+    allow: REAL_WORK_ALLOW,
     reportOnly: true,
   },
   'raised-timeout': {
@@ -157,7 +159,7 @@ export function scanText(file, text) {
         if (r.ignoreBefore?.test(text.slice(Math.max(0, m.index - 160), m.index))) continue;
         const line = lineOf(text, m.index);
         if (r.spec && SPEC.test(lines[line - 2] ?? '')) continue;
-        if (r.id === 'raised-timeout' && realWork(lines, line)) continue;
+        if (REAL_WORK_RULES.has(r.id) && realWork(lines, line)) continue;
         add(r.id);
       }
     }
