@@ -1,5 +1,7 @@
 name: Supersede older PR runs
-description: Not a concurrency group, which lets a late event for an old head cancel the current run (aurum-web#1375). A run whose head moved stops itself; the current run stops the PR's older runs. The job needs `actions: write` and `pull-requests: read`.
+description: >-
+  A run whose head moved stops itself; the current run stops the PR's older runs. Not a concurrency group, which lets a
+  late event for an old head cancel the current run (aurum-web#1375). The job needs actions write and pull-requests read.
 inputs:
   workflow:
     description: The PR workflow's file name.
