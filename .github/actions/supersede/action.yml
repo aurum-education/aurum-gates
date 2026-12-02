@@ -1,0 +1,30 @@
+name: Supersede older PR runs
+description: Not a concurrency group, which lets a late event for an old head cancel the current run (aurum-web#1375). A run whose head moved stops itself; the current run stops the PR's older runs. The job needs `actions: write` and `pull-requests: read`.
+inputs:
+  workflow:
+    description: The PR workflow's file name.
+    default: pr.yml
+runs:
+  using: composite
+  steps:
+    - if: github.event_name == 'pull_request'
+      shell: bash
+      env:
+        GH_TOKEN: ${{ github.token }}
+        GH_REPO: ${{ github.repository }}
+        PR: ${{ github.event.pull_request.number }}
+        HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        WORKFLOW: ${{ inputs.workflow }}
+      run: |
+        cancel() { gh run cancel "$1" || [ "$(gh run view "$1" --json status --jq .status)" = completed ]; }
+        if [ "$(gh api "repos/$GH_REPO/pulls/$PR" --jq .head.sha)" != "$HEAD_SHA" ]; then
+          echo "::notice::The PR head moved; this run is stale."
+          cancel "$GITHUB_RUN_ID"
+          sleep 120 # the cancel lands asynchronously
+          exit 1
+        fi
+        for status in queued in_progress; do
+          gh api "repos/$GH_REPO/actions/workflows/$WORKFLOW/runs?event=pull_request&status=$status" --paginate \
+            --jq ".workflow_runs[] | select(.id < $GITHUB_RUN_ID and any(.pull_requests[]; .number == $PR)) | .id" |
+            while read -r id; do cancel "$id"; done
+        done
