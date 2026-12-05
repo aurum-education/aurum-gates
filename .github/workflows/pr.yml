@@ -8,10 +8,7 @@ on:
 permissions:
   contents: read
 
-# A newer push to the same PR supersedes this run.
-concurrency:
-  group: pr-${{ github.event.pull_request.number }}
-  cancel-in-progress: true
+# No concurrency group: the first step of the first job supersedes older runs (a late event for an old head must not cancel the current run).
 
 jobs:
   checks:
@@ -20,10 +17,13 @@ jobs:
     permissions:
       contents: read
       pull-requests: read # the PR body, for the baseline guard below
+      actions: write # cancel the runs of older heads
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          persist-credentials: false
           fetch-depth: 2 # the merge commit and its parents: the baseline guard compares with the first parent
+      - uses: ./.github/actions/supersede
       - uses: ./.github/actions/setup
       - run: pnpm format:check
       - run: pnpm check:honest-tests
