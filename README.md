@@ -173,6 +173,13 @@ gate's mode in `quality/gates.json` (`"pr-evidence": { "mode": "report" }`). It 
 for every open PR before a ruleset first requires the status). Other repos copy it, replacing the last step with an
 install of the pinned tag (`npm install --prefix "$RUNNER_TEMP/gates" --ignore-scripts <tarball>`).
 
+## Nightly issue (`nightly-issue`, pipeline audit F2)
+
+`aurum-gates nightly-issue --fingerprint <slug> --title <text> [--detail <text>]` (needs `GITHUB_TOKEN` with `issues: write`,
+`GITHUB_REPOSITORY`, `GITHUB_RUN_ID`) keeps one open issue per fingerprint, labelled `nightly`: it opens it on the first red
+run and edits it on later ones (first red date, red-run count, last run link; never a comment). Past 48 hours red it adds
+the label `sev2`, which the fix intake reads. Counts and links only.
+
 ## Invariants
 
 1. A gate that cannot run fails in every mode (DS-059 §4.1 rollout rule 5).
