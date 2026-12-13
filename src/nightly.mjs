@@ -51,3 +51,28 @@ export async function nightlyIssue({ gh, repo, fp, title, run, detail = '', now 
   }
   return `updated #${found.number} (${runs} red runs${fresh ? ', streak restarted' : ''})`;
 }
+
+export const GREEN_TO_CLOSE = 3;
+
+/**
+ * A green night for a fingerprint (pipeline audit F3): counts it on the open issue and closes the issue at three in a row.
+ * A red night rewrites the body without these lines, so it resets the count. Returns a line; no issue is no work.
+ */
+export async function nightlyGreen({ gh, repo, fp, run }) {
+  if (!FP.test(fp ?? '')) throw new Error('--fingerprint must be a short slug (a-z, 0-9, . _ -)');
+  const open = await gh(`/repos/${repo}/issues?labels=${LABEL}&state=open&per_page=100`);
+  const found = open.find((i) => !i.pull_request && (i.body ?? '').includes(marker(fp)));
+  if (!found) return `no open issue for ${fp}`;
+  const text = found.body ?? '';
+  const field = (name) => new RegExp(`^${name}: (\\S+)$`, 'm').exec(text)?.[1];
+  if (field('Last green run') === run) return `#${found.number} already counts this green run`;
+  const nights = Number(field('Green nights') ?? 0) + 1;
+  const base = text.replace(/^(Green nights|Last green run): .*\n?/gm, '').trimEnd();
+  const body = `${base}\nGreen nights: ${nights}\nLast green run: ${run}`;
+  const done = nights >= GREEN_TO_CLOSE;
+  await gh(`/repos/${repo}/issues/${found.number}`, {
+    method: 'PATCH',
+    body: done ? { body, state: 'closed', state_reason: 'completed' } : { body },
+  });
+  return done ? `closed #${found.number} after ${nights} green nights` : `#${found.number} green night ${nights}`;
+}

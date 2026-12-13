@@ -179,7 +179,8 @@ install of the pinned tag (`npm install --prefix "$RUNNER_TEMP/gates" --ignore-s
 `GITHUB_REPOSITORY`, `GITHUB_RUN_ID`) keeps one open issue per fingerprint, labelled `nightly`: it opens it on the first red
 run and edits it on later ones (red-since time, last red time, red-run count, last run link; never a comment). A gap over
 36 h since the last red means a green night came between and the streak restarts. Past 48 hours of consecutive red it adds
-the label `sev2`, which the fix intake reads. Counts and links only.
+the label `sev2`, which the fix intake reads. `--green` (no title) counts a green night for a fingerprint on its open issue
+and closes the issue at three in a row; a red night resets the count. Counts and links only.
 
 ## Invariants
 

@@ -1,7 +1,7 @@
 // pipeline audit F2: one issue per fingerprint, edited not commented, sev2 after 48 hours.
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { nightlyIssue } from '../src/nightly.mjs';
+import { nightlyGreen, nightlyIssue } from '../src/nightly.mjs';
 
 const REPO = 'o/r';
 function fake(issues = []) {
@@ -94,5 +94,39 @@ describe('nightlyIssue', () => {
   });
   it('refuses a bad fingerprint', async () => {
     await assert.rejects(nightlyIssue({ ...args(fake().gh, 'r', day('11')), fp: 'Bad Fp' }), /fingerprint/);
+  });
+});
+
+describe('nightlyGreen', () => {
+  const green = (gh, run) => nightlyGreen({ gh, repo: REPO, fp: 'web-unit', run });
+  it('does nothing when no issue is open', async () => {
+    const { gh, calls } = fake([]);
+    assert.equal(await green(gh, 'https://x/runs/5'), 'no open issue for web-unit');
+    assert.equal(calls.length, 1);
+  });
+  it('counts a green night on the issue', async () => {
+    const { gh, calls } = fake([existing()]);
+    assert.match(await green(gh, 'https://x/runs/5'), /green night 1/);
+    assert.match(calls[1].body.body, /Green nights: 1\nLast green run: https:\/\/x\/runs\/5$/);
+    assert.equal(calls[1].body.state, undefined);
+  });
+  it('counts one green run once', async () => {
+    const body = `${existing().body}\nGreen nights: 1\nLast green run: https://x/runs/5`;
+    const { gh, calls } = fake([existing({ body })]);
+    assert.match(await green(gh, 'https://x/runs/5'), /already counts/);
+    assert.equal(calls.length, 1);
+  });
+  it('closes the issue on the third green night', async () => {
+    const body = `${existing().body}\nGreen nights: 2\nLast green run: https://x/runs/6`;
+    const { gh, calls } = fake([existing({ body })]);
+    assert.match(await green(gh, 'https://x/runs/7'), /closed #5 after 3 green nights/);
+    assert.equal(calls[1].body.state, 'closed');
+    assert.equal(calls[1].body.state_reason, 'completed');
+  });
+  it('a red night after green nights drops the green count', async () => {
+    const body = `${existing().body}\nGreen nights: 2\nLast green run: https://x/runs/6`;
+    const { gh, calls } = fake([existing({ body })]);
+    await nightlyIssue(args(gh, 'https://x/runs/8', day('11')));
+    assert.doesNotMatch(calls[1].body.body, /Green nights/);
   });
 });
