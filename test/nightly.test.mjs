@@ -19,7 +19,7 @@ const existing = (extra = {}) => ({
   number: 5,
   created_at: day('10').toISOString(),
   labels: [{ name: 'nightly' }],
-  body: '<!-- nightly: web-unit -->\nFailing since: 2026-12-10\nRed runs: 1\nLast run: https://x/runs/1',
+  body: '<!-- nightly: web-unit -->\nRed since: 2026-12-10T09:17:00.000Z\nLast red: 2026-12-10T09:17:00.000Z\nRed runs: 1\nLast run: https://x/runs/1',
   ...extra,
 });
 const args = (gh, run, now) => ({ gh, repo: REPO, fp: 'web-unit', title: 'Nightly web unit failing', run, now });
@@ -38,24 +38,47 @@ describe('nightlyIssue', () => {
       calls.map((c) => c.method),
       ['GET', 'PATCH'],
     );
-    assert.match(calls[1].body.body, /Failing since: 2026-12-10\nRed runs: 2\nLast run: https:\/\/x\/runs\/2/);
+    assert.match(
+      calls[1].body.body,
+      /Red since: 2026-12-10T09:17:00.000Z\nLast red: 2026-12-11T09:17:00.000Z\nRed runs: 2\nLast run: https:\/\/x\/runs\/2/,
+    );
   });
   it('counts one run once', async () => {
     const { gh, calls } = fake([existing()]);
     assert.match(await nightlyIssue(args(gh, 'https://x/runs/1', day('11'))), /already counts/);
     assert.equal(calls.length, 1);
   });
-  it('adds sev2 once the issue is over 48 hours old', async () => {
-    const { gh, calls } = fake([existing()]);
+  it('adds sev2 after 48 hours of consecutive red nights, once', async () => {
+    const red = (d) =>
+      existing({ body: existing().body.replace(/Last red: \S+/, `Last red: 2026-12-${d}T09:17:00.000Z`) });
+    const { gh, calls } = fake([red('12')]);
     const line = await nightlyIssue(args(gh, 'https://x/runs/3', day('13')));
     assert.match(line, /escalated to sev2/);
     assert.deepEqual(calls.at(-1).body, { labels: ['sev2'] });
-    const again = fake([existing({ labels: [{ name: 'nightly' }, { name: 'sev2' }] })]);
+    const again = fake([{ ...red('12'), labels: [{ name: 'nightly' }, { name: 'sev2' }] }]);
     await nightlyIssue(args(again.gh, 'https://x/runs/3', day('13')));
     assert.deepEqual(
       again.calls.map((c) => c.method),
       ['GET', 'PATCH'],
     );
+  });
+  it('restarts the streak after a green night, so an old issue does not escalate', async () => {
+    const { gh, calls } = fake([existing()]); // last red on the 10th; a red night on the 13th means green nights between
+    const line = await nightlyIssue(args(gh, 'https://x/runs/3', day('13')));
+    assert.match(line, /streak restarted/);
+    assert.match(
+      calls[1].body.body,
+      /Red since: 2026-12-13T09:17:00.000Z\nLast red: 2026-12-13T09:17:00.000Z\nRed runs: 1/,
+    );
+    assert.equal(
+      calls.some((c) => c.path.endsWith('/labels')),
+      false,
+    );
+  });
+  it('compares the last run exactly, not as a substring', async () => {
+    const { gh, calls } = fake([existing({ body: existing().body.replace('runs/1', 'runs/1234') })]);
+    assert.doesNotMatch(await nightlyIssue(args(gh, 'https://x/runs/123', day('11'))), /already counts/);
+    assert.equal(calls[1].method, 'PATCH');
   });
   it('does not escalate under 48 hours', async () => {
     const { gh, calls } = fake([existing()]);

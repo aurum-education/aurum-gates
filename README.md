@@ -177,7 +177,8 @@ install of the pinned tag (`npm install --prefix "$RUNNER_TEMP/gates" --ignore-s
 
 `aurum-gates nightly-issue --fingerprint <slug> --title <text> [--detail <text>]` (needs `GITHUB_TOKEN` with `issues: write`,
 `GITHUB_REPOSITORY`, `GITHUB_RUN_ID`) keeps one open issue per fingerprint, labelled `nightly`: it opens it on the first red
-run and edits it on later ones (first red date, red-run count, last run link; never a comment). Past 48 hours red it adds
+run and edits it on later ones (red-since time, last red time, red-run count, last run link; never a comment). A gap over
+36 h since the last red means a green night came between and the streak restarts. Past 48 hours of consecutive red it adds
 the label `sev2`, which the fix intake reads. Counts and links only.
 
 ## Invariants

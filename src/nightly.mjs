@@ -7,38 +7,47 @@ export const ESCALATE_AFTER_MS = 48 * 36e5;
 const FP = /^[a-z0-9][a-z0-9._-]{0,63}$/;
 
 const marker = (fp) => `<!-- nightly: ${fp} -->`;
-export const bodyOf = ({ fp, since, runs, last, detail }) =>
-  [marker(fp), `Failing since: ${since}`, `Red runs: ${runs}`, `Last run: ${last}`, ...(detail ? [detail] : [])].join(
-    '\n',
-  );
+export const STREAK_BREAK_MS = 36 * 36e5; // a nightly runs every 24 h: a gap over 36 h means a green night came between
+export const bodyOf = ({ fp, since, last, runs, run, detail }) =>
+  [
+    marker(fp),
+    `Red since: ${since}`,
+    `Last red: ${last}`,
+    `Red runs: ${runs}`,
+    `Last run: ${run}`,
+    ...(detail ? [detail] : []),
+  ].join('\n');
 
 /** Files or updates the one issue of a fingerprint. `gh(path, { method, body })` is the GitHub API; returns a line. */
 export async function nightlyIssue({ gh, repo, fp, title, run, detail = '', now = new Date() }) {
   if (!FP.test(fp ?? '')) throw new Error('--fingerprint must be a short slug (a-z, 0-9, . _ -)');
   if (!title) throw new Error('--title is required');
-  const today = now.toISOString().slice(0, 10);
+  const stamp = now.toISOString();
   const open = await gh(`/repos/${repo}/issues?labels=${LABEL}&state=open&per_page=100`);
   const found = open.find((i) => !i.pull_request && (i.body ?? '').includes(marker(fp)));
   if (!found) {
     const made = await gh(`/repos/${repo}/issues`, {
       method: 'POST',
-      body: { title, body: bodyOf({ fp, since: today, runs: 1, last: run, detail }), labels: [LABEL] },
+      body: { title, body: bodyOf({ fp, since: stamp, last: stamp, runs: 1, run, detail }), labels: [LABEL] },
     });
     return `opened #${made.number} for ${fp}`;
   }
   const text = found.body ?? '';
-  if (text.includes(`Last run: ${run}`)) return `#${found.number} already counts this run`;
-  const since = /^Failing since: (\S+)/m.exec(text)?.[1] ?? today;
-  const runs = Number(/^Red runs: (\d+)/m.exec(text)?.[1] ?? 0) + 1;
+  const field = (name) => new RegExp(`^${name}: (\\S+)$`, 'm').exec(text)?.[1];
+  if (field('Last run') === run) return `#${found.number} already counts this run`;
+  const lastRed = field('Last red');
+  // A gap over 36 h since the last red night means a green night came between: the streak restarts.
+  const fresh = !lastRed || now - new Date(lastRed) > STREAK_BREAK_MS;
+  const since = fresh ? stamp : (field('Red since') ?? stamp);
+  const runs = fresh ? 1 : Number(field('Red runs') ?? 0) + 1;
   await gh(`/repos/${repo}/issues/${found.number}`, {
     method: 'PATCH',
-    body: { body: bodyOf({ fp, since, runs, last: run, detail }) },
+    body: { body: bodyOf({ fp, since, last: stamp, runs, run, detail }) },
   });
   const labels = (found.labels ?? []).map((l) => (typeof l === 'string' ? l : l.name));
-  const old = now - new Date(found.created_at) > ESCALATE_AFTER_MS;
-  if (old && !labels.includes(ESCALATE)) {
+  if (!fresh && now - new Date(since) > ESCALATE_AFTER_MS && !labels.includes(ESCALATE)) {
     await gh(`/repos/${repo}/issues/${found.number}/labels`, { method: 'POST', body: { labels: [ESCALATE] } });
     return `updated #${found.number} (${runs} red runs), escalated to ${ESCALATE}`;
   }
-  return `updated #${found.number} (${runs} red runs)`;
+  return `updated #${found.number} (${runs} red runs${fresh ? ', streak restarted' : ''})`;
 }
