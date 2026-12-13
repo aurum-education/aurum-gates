@@ -12,11 +12,11 @@ import { LEDGER_FILE, initLedger, readLedger, verdict } from './ledger.mjs';
 import { run as runProbe } from './probe.mjs';
 import { run as runProof } from './proof.mjs';
 import { run as runGuard } from './guard.mjs';
-import { nightlyIssue } from './nightly.mjs';
+import { nightlyGreen, nightlyIssue } from './nightly.mjs';
 import { fileIssues, scan } from './sast.mjs';
 import { initBaseline, tighten } from './tighten.mjs';
 
-const USAGE = `usage: aurum-gates run <gate> | tighten <gate> | init <gate> | pr-evidence [--all] | sast-issues | nightly-issue --fingerprint <slug> --title <text> [--detail <text>] | flake-hunt --repo <owner/name> [--days <n>] [--workflow <file>] [--dry-run] [--init-ledger] | regression-proof --test <path>::<name> [--base <ref>] [--runner vitest|playwright] | flake-probe [--base <ref>] [--runner vitest|playwright] [--cap <n>] [--grep-invert <re>] | flake-record --repo <r> --sha <s> --run <url> <firstDir> <lastDir> | baseline-guard [--base <ref>] [--report=<label>] [--config <module>]`;
+const USAGE = `usage: aurum-gates run <gate> | tighten <gate> | init <gate> | pr-evidence [--all] | sast-issues | nightly-issue --fingerprint <slug> (--title <text> [--detail <text>] | --green) | flake-hunt --repo <owner/name> [--days <n>] [--workflow <file>] [--dry-run] [--init-ledger] | regression-proof --test <path>::<name> [--base <ref>] [--runner vitest|playwright] | flake-probe [--base <ref>] [--runner vitest|playwright] [--cap <n>] [--grep-invert <re>] | flake-record --repo <r> --sha <s> --run <url> <firstDir> <lastDir> | baseline-guard [--base <ref>] [--report=<label>] [--config <module>]`;
 
 /** Whether quality/gates.json lists the gate. A missing file or entry is false; an unreadable file still throws. */
 const hasEntry = (root, gate) => existsSync(join(root, GATES_FILE)) && Object.hasOwn(readJson(root, GATES_FILE), gate);
@@ -76,14 +76,15 @@ export async function main(argv, { root = process.cwd(), gates = GATES, hunter, 
     const { GITHUB_TOKEN: token, GITHUB_REPOSITORY: repo, GITHUB_RUN_ID: id, GITHUB_SERVER_URL: server } = process.env;
     if (!token || !repo || !id) return broken('nightly-issue needs GITHUB_TOKEN, GITHUB_REPOSITORY and GITHUB_RUN_ID');
     try {
-      const line = await nightlyIssue({
+      const common = {
         gh: hunter ?? githubApi(token),
         repo,
         fp: opt('fingerprint'),
-        title: opt('title'),
-        detail: opt('detail'),
         run: `${server ?? 'https://github.com'}/${repo}/actions/runs/${id}`,
-      });
+      };
+      const line = args.includes('--green')
+        ? await nightlyGreen(common)
+        : await nightlyIssue({ ...common, title: opt('title'), detail: opt('detail') });
       return { code: 0, summary: `nightly-issue: ${line}`, text: `nightly-issue: ${line}` };
     } catch (error) {
       return broken(`nightly-issue: ${error.message}`);
