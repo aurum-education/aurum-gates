@@ -157,6 +157,25 @@ describe('markers and globs', () => {
       marker('design-review', SHA, '', 'fail'),
     ]);
   });
+  it('counts a marker from a writer whose association the token sees as another value (F1)', () => {
+    const comments = [
+      { author_association: 'CONTRIBUTOR', user: { login: 'writer' }, body: `independent-review: pass ${SHA}` },
+      { author_association: 'CONTRIBUTOR', user: { login: 'reader' }, body: `independent-review: pass ${SHA}` },
+    ];
+    assert.deepEqual(markersOf(comments, new Set(['writer'])), [marker('independent-review', SHA)]);
+    assert.deepEqual(markersOf(comments), []);
+  });
+  it('reads the real shape of a MEMBER marker comment (web#1451)', () => {
+    const real = {
+      id: 7658544097,
+      user: { login: 'jmal1', type: 'User' },
+      author_association: 'MEMBER',
+      body: 'independent-review: pass 273ebd49dbe2eaccf171fea8c899ac947957c9d0',
+    };
+    const bot = { user: { login: 'some-app[bot]', type: 'Bot' }, author_association: 'NONE', body: real.body };
+    assert.equal(markersOf([real, bot]).length, 1);
+    assert.equal(markersOf([bot], new Set()).length, 0);
+  });
   it('turns the visible-path globs into patterns', () => {
     const r = globMatcher('apps/*/src/**/*.{tsx,css}');
     assert.equal(r('apps/teacher/src/a/b.tsx'), true);
@@ -225,6 +244,9 @@ function github({ pr, comments = [] }) {
     if (path === `/pulls/${pr.number}`) return answer(pr);
     if (path === '/pulls') return answer([pr]);
     if (path === `/issues/${pr.number}/comments`) return answer(comments);
+    const who = /^\/collaborators\/([^/]+)\/permission$/.exec(path)?.[1];
+    if (who === 'denied') return { ok: false, status: 403, json: async () => ({}) };
+    if (who) return who === 'writer' ? answer({ permission: 'write' }) : answer({ permission: 'read' });
     return { ok: false, status: 404, json: async () => ({}) };
   };
   return { fetch, posted };
@@ -268,6 +290,35 @@ describe('what the review covers (AC1)', () => {
     git(root, 'checkout', '-q', 'main');
     const status = await statusOfPr(root, head, [review(reviewedSha)]);
     assert.equal(status.description, 'ok');
+  });
+
+  it('accepts a marker whose association reads CONTRIBUTOR when the author can write (F1)', async () => {
+    const { root, reviewedSha } = reviewed();
+    git(root, 'checkout', '-q', 'pr');
+    const head = git(root, 'rev-parse', 'HEAD');
+    git(root, 'checkout', '-q', 'main');
+    const from = (login) => ({ ...review(reviewedSha), author_association: 'CONTRIBUTOR', user: { login } });
+    assert.equal((await statusOfPr(root, head, [from('writer')])).description, 'ok');
+    assert.equal(
+      (await statusOfPr(root, head, [from('reader')])).description,
+      'report (not failing): missing review-missing',
+    );
+  });
+
+  it('says what it saw: the association and a refused permission call, never a silent miss (F1)', async () => {
+    const { root, reviewedSha } = reviewed();
+    git(root, 'checkout', '-q', 'pr');
+    const head = git(root, 'rev-parse', 'HEAD');
+    git(root, 'checkout', '-q', 'main');
+    const from = (login) => ({ ...review(reviewedSha), author_association: 'CONTRIBUTOR', user: { login } });
+    const gh = github({ pr: prOf(root, head), comments: [from('denied'), from('reader')] });
+    const result = await evidence(root, gh);
+    assert.match(
+      result.text,
+      /note: marker by denied \(CONTRIBUTOR\): ignored, permission lookup refused \(HTTP 403\)/,
+    );
+    assert.match(result.text, /note: marker by reader \(CONTRIBUTOR\): ignored, permission read/);
+    assert.equal(gh.posted[0].description, 'report (not failing): missing review-missing');
   });
 
   it('invalidates the marker when the code changes after the review', async () => {

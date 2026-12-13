@@ -74,10 +74,16 @@ export const RULES = {
 
 const line = (body, re) => re.exec(body);
 
-/** Markers of PR comments, oldest first: `{ kind, verdict, sha, rest }` from a comment's first line, reviewers' only. */
-export function markersOf(comments) {
+const isMarker = (c) => MARKER.test((c.body ?? '').split('\n', 1)[0].trim());
+
+/**
+ * Markers of PR comments, oldest first: `{ kind, verdict, sha, rest }` from a comment's first line, reviewers' only.
+ * A reviewer is an OWNER or MEMBER by author_association, or a login in `writers` (the Actions token often sees an org
+ * member as another association, so the check also asks the repository's permission API; step pipeline-F1).
+ */
+export function markersOf(comments, writers = new Set()) {
   return comments
-    .filter((c) => REVIEWERS.includes(c.author_association))
+    .filter((c) => REVIEWERS.includes(c.author_association) || writers.has(c.user?.login))
     .flatMap((c) => {
       const m = MARKER.exec((c.body ?? '').split('\n', 1)[0].trim());
       return m ? [{ kind: m[1], verdict: m[2], sha: m[3], rest: m[4] ?? '' }] : [];
@@ -239,6 +245,42 @@ const pages = async (api, path) => {
   return out;
 };
 
+/**
+ * Logins of marker-shaped comments whose association is not OWNER or MEMBER but who may write to the repository, and a
+ * `note` per marker-shaped comment: its association and whether it counted (IDs only), or the HTTP status of a refused
+ * permission call, so a run's log shows what the token saw. A refusal is never taken for "not a writer" silently.
+ */
+async function writersOf(api, comments) {
+  const writers = new Set();
+  const notes = [];
+  const asked = new Map();
+  for (const c of comments.filter(isMarker)) {
+    const login = c.user?.login;
+    const assoc = c.author_association ?? 'none';
+    if (REVIEWERS.includes(assoc)) {
+      notes.push(`marker by ${login ?? 'unknown'} (${assoc}): counts`);
+      continue;
+    }
+    if (!login) {
+      notes.push(`marker without an author login (${assoc}): ignored`);
+      continue;
+    }
+    if (!asked.has(login)) {
+      try {
+        const { permission } = await api(`/collaborators/${encodeURIComponent(login)}/permission`);
+        asked.set(login, permission === 'admin' || permission === 'write' ? 'writer' : `permission ${permission}`);
+      } catch (error) {
+        asked.set(login, `permission lookup refused (${error.message.match(/HTTP \d+/)?.[0] ?? 'error'})`);
+      }
+      if (asked.get(login) === 'writer') writers.add(login);
+    }
+    notes.push(
+      `marker by ${login} (${assoc}): ${asked.get(login) === 'writer' ? 'counts, a writer' : `ignored, ${asked.get(login)}`}`,
+    );
+  }
+  return { writers, notes };
+}
+
 /** Evaluates one PR (an object of GitHub's pulls API) and posts its status. Returns the line for the summary. */
 async function check({ root, api, pr, mode, visible, targetUrl }) {
   const { number, head, base } = pr;
@@ -246,7 +288,9 @@ async function check({ root, api, pr, mode, visible, targetUrl }) {
   if (!have(root, head.sha) || !have(root, base.sha))
     throw new Error(`#${number}: the head or base commit is not in the checkout`);
   const { files, specs } = changedFiles(root, base.sha, head.sha);
-  const markers = markersOf(await pages(api, `/issues/${number}/comments`));
+  const comments = await pages(api, `/issues/${number}/comments`);
+  const { writers, notes: seen } = await writersOf(api, comments);
+  const markers = markersOf(comments, writers);
   const cache = new Map();
   const patchIdOf = (sha) => {
     if (!cache.has(sha)) cache.set(sha, have(root, sha) ? patchId(root, base.sha, sha) : undefined);
@@ -270,7 +314,10 @@ async function check({ root, api, pr, mode, visible, targetUrl }) {
   const blocks = result.findings.map((f) =>
     message({ gate: GATE, mode, where: `#${number}`, ...RULES[f.rule], rule: f.rule, detail: f.detail }),
   );
-  const extra = [...result.notes.map((n) => `  note: ${n}`), ...(result.exempt ? [`  exempt: ${result.exempt}`] : [])];
+  const extra = [
+    ...[...seen, ...result.notes].map((n) => `  note: ${n}`),
+    ...(result.exempt ? [`  exempt: ${result.exempt}`] : []),
+  ];
   return {
     text: [`#${number} ${head.sha.slice(0, 7)}: ${status.state} (${status.description})`, ...blocks, ...extra].join(
       '\n',
