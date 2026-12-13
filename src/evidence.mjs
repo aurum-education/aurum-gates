@@ -74,10 +74,16 @@ export const RULES = {
 
 const line = (body, re) => re.exec(body);
 
-/** Markers of PR comments, oldest first: `{ kind, verdict, sha, rest }` from a comment's first line, reviewers' only. */
-export function markersOf(comments) {
+const isMarker = (c) => MARKER.test((c.body ?? '').split('\n', 1)[0].trim());
+
+/**
+ * Markers of PR comments, oldest first: `{ kind, verdict, sha, rest }` from a comment's first line, reviewers' only.
+ * A reviewer is an OWNER or MEMBER by author_association, or a login in `writers` (the Actions token often sees an org
+ * member as another association, so the check also asks the repository's permission API; step pipeline-F1).
+ */
+export function markersOf(comments, writers = new Set()) {
   return comments
-    .filter((c) => REVIEWERS.includes(c.author_association))
+    .filter((c) => REVIEWERS.includes(c.author_association) || writers.has(c.user?.login))
     .flatMap((c) => {
       const m = MARKER.exec((c.body ?? '').split('\n', 1)[0].trim());
       return m ? [{ kind: m[1], verdict: m[2], sha: m[3], rest: m[4] ?? '' }] : [];
@@ -239,6 +245,21 @@ const pages = async (api, path) => {
   return out;
 };
 
+/** Logins of marker-shaped comments whose association is not OWNER or MEMBER but who may write to the repository. */
+async function writersOf(api, comments) {
+  const logins = new Set(
+    comments
+      .filter((c) => isMarker(c) && !REVIEWERS.includes(c.author_association) && c.user?.login)
+      .map((c) => c.user.login),
+  );
+  const writers = new Set();
+  for (const login of logins) {
+    const { permission } = await api(`/collaborators/${encodeURIComponent(login)}/permission`).catch(() => ({}));
+    if (permission === 'admin' || permission === 'write') writers.add(login);
+  }
+  return writers;
+}
+
 /** Evaluates one PR (an object of GitHub's pulls API) and posts its status. Returns the line for the summary. */
 async function check({ root, api, pr, mode, visible, targetUrl }) {
   const { number, head, base } = pr;
@@ -246,7 +267,9 @@ async function check({ root, api, pr, mode, visible, targetUrl }) {
   if (!have(root, head.sha) || !have(root, base.sha))
     throw new Error(`#${number}: the head or base commit is not in the checkout`);
   const { files, specs } = changedFiles(root, base.sha, head.sha);
-  const markers = markersOf(await pages(api, `/issues/${number}/comments`));
+  const comments = await pages(api, `/issues/${number}/comments`);
+  const writers = await writersOf(api, comments);
+  const markers = markersOf(comments, writers);
   const cache = new Map();
   const patchIdOf = (sha) => {
     if (!cache.has(sha)) cache.set(sha, have(root, sha) ? patchId(root, base.sha, sha) : undefined);

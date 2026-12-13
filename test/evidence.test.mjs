@@ -157,6 +157,14 @@ describe('markers and globs', () => {
       marker('design-review', SHA, '', 'fail'),
     ]);
   });
+  it('counts a marker from a writer whose association the token sees as another value (F1)', () => {
+    const comments = [
+      { author_association: 'CONTRIBUTOR', user: { login: 'writer' }, body: `independent-review: pass ${SHA}` },
+      { author_association: 'CONTRIBUTOR', user: { login: 'reader' }, body: `independent-review: pass ${SHA}` },
+    ];
+    assert.deepEqual(markersOf(comments, new Set(['writer'])), [marker('independent-review', SHA)]);
+    assert.deepEqual(markersOf(comments), []);
+  });
   it('turns the visible-path globs into patterns', () => {
     const r = globMatcher('apps/*/src/**/*.{tsx,css}');
     assert.equal(r('apps/teacher/src/a/b.tsx'), true);
@@ -225,6 +233,8 @@ function github({ pr, comments = [] }) {
     if (path === `/pulls/${pr.number}`) return answer(pr);
     if (path === '/pulls') return answer([pr]);
     if (path === `/issues/${pr.number}/comments`) return answer(comments);
+    const who = /^\/collaborators\/([^/]+)\/permission$/.exec(path)?.[1];
+    if (who) return who === 'writer' ? answer({ permission: 'write' }) : answer({ permission: 'read' });
     return { ok: false, status: 404, json: async () => ({}) };
   };
   return { fetch, posted };
@@ -268,6 +278,19 @@ describe('what the review covers (AC1)', () => {
     git(root, 'checkout', '-q', 'main');
     const status = await statusOfPr(root, head, [review(reviewedSha)]);
     assert.equal(status.description, 'ok');
+  });
+
+  it('accepts a marker whose association reads CONTRIBUTOR when the author can write (F1)', async () => {
+    const { root, reviewedSha } = reviewed();
+    git(root, 'checkout', '-q', 'pr');
+    const head = git(root, 'rev-parse', 'HEAD');
+    git(root, 'checkout', '-q', 'main');
+    const from = (login) => ({ ...review(reviewedSha), author_association: 'CONTRIBUTOR', user: { login } });
+    assert.equal((await statusOfPr(root, head, [from('writer')])).description, 'ok');
+    assert.equal(
+      (await statusOfPr(root, head, [from('reader')])).description,
+      'report (not failing): missing review-missing',
+    );
   });
 
   it('invalidates the marker when the code changes after the review', async () => {
