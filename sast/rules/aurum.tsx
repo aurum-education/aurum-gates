@@ -96,5 +96,5 @@ w.postMessage({}, '*');
 w.postMessage({}, 'https://aurumeducation.com');
 
 // A reasoned allowance: nosemgrep on the line above silences the finding.
-// nosemgrep: aurum.math-random -- jitter for a retry delay, not a secret
+// nosemgrep: aurum.math-random -- jitter for a retry delay, not a secret (iso#3045)
 const jitter = Math.random();

@@ -48,71 +48,121 @@ const DIRECTIVE =
 const BICEP_DIRECTIVE = /^#disable-next-line\b/;
 const CODE_START = /^(?:(?:const|let|var|import|export|return|await|function|class) |(?:if|for|while) \()/;
 const CALL = /^[\w$.]+\(.*\)$/;
+const COMMENT_START = /(?<![\\]|[A-Za-z]:)(?:\/\/|\/\*)/; // not after `\\` (a regex literal) or `scheme:` (a URL)
 const STRING = /'(?:[^'\\\n]|\\.)*'|"(?:[^"\\\n]|\\.)*"|`(?:[^`\\\n]|\\.)*`/g;
 
 const ASSIGN = /^[\w$.]+ [-+*/]?= \S/;
 const PUNCT = /^[{}();,\]]+$/;
 const looksLikeCode = (t) => CODE_START.test(t) || CALL.test(t) || ASSIGN.test(t) || PUNCT.test(t);
 
-function classify(text, add, skipCode = false) {
-  const t = text.trim();
+/**
+ * Counts one comment (its lines joined): the first rule in table order wins, one finding per comment, and one
+ * `iso#NNNN` anywhere in it covers it. Code-shaped lines are counted per line unless `skipCode`.
+ */
+function classify(lines, add, skipCode) {
+  const t = lines.join(' ').trim();
   if (!t) return;
-  const directive = DIRECTIVE.exec(t);
-  if (directive) {
-    if (!ISSUE.test(t)) add('suppression-no-issue');
-    return;
-  }
   const cited = ISSUE.test(t);
+  const directive = DIRECTIVE.test(lines[0].trim());
   if (MARKER.test(t) && !cited) add('todo-no-issue');
   else if (EXCUSE.test(t) && !cited) add('excuse-phrase');
+  else if (directive) {
+    if (!cited) add('suppression-no-issue');
+  } else if (!skipCode && lines.some((l) => looksLikeCode(l.trim()))) add('commented-out-code');
   else if (SKIPPED.test(t) && !cited) add('skipped-case');
-  else if (!skipCode && looksLikeCode(t)) add('commented-out-code');
+}
+
+/** Lines of code-shaped text inside `@example` and fences are not counted: mark them by blanking them out. */
+function withoutDocCode(lines) {
+  let example = false;
+  let fence = false;
+  return lines.map((l) => {
+    const t = l.trim();
+    if (/^```/.test(t)) fence = !fence;
+    else if (/^@example\b/.test(t)) example = true;
+    else if (/^@\w/.test(t)) example = false;
+    return fence || example ? '' : l;
+  });
 }
 
 /**
- * The counts of one file's text, `{ rule: count }`. Strings are blanked first, so a `//` in a URL is not a comment.
- * Code-shaped lines are not counted in the file's leading comment block, after `@example`, or inside a fence.
+ * The counts of one file's text, `{ rule: count }`. Strings are blanked first (same length), so a `//` in a URL is not a
+ * comment. A comment is a run of own-line `//` lines, a `/* *\/` block, or a trailing `//`. The file's first comment
+ * block, when it comes before any code (licence, header), is not read for commented-out code.
  */
 export function scanText(text) {
   const n = {};
   const add = (rule) => (n[rule] = (n[rule] ?? 0) + 1);
-  let inBlock = false;
-  let header = true; // still in the leading run of comment and blank lines
-  let example = false;
-  let fence = false;
-  const note = (body) => {
-    const t = body.trim();
-    if (/^```/.test(t)) fence = !fence;
-    if (/^@example\b/.test(t)) example = true;
-    else if (/^@\w/.test(t)) example = false;
-    classify(body, add, header || example || fence);
+  let seenCode = false;
+  let headerOpen = true; // the first comment block is still to come or is being read
+  let block = null; // lines of an open /* */ comment
+  let run = null; // lines of an open run of own-line // comments
+  const isHeader = () => headerOpen && !seenCode;
+  const flush = (lines) => {
+    classify(withoutDocCode(lines), add, isHeader());
+    headerOpen = false;
+  };
+  const closeRun = () => {
+    if (run) flush(run);
+    run = null;
   };
   for (const raw of text.split('\n')) {
-    let line = raw.replace(STRING, (q) => '"'.repeat(q.length)); // same length, so offsets match `raw`
+    const line = raw.replace(STRING, (q) => '"'.repeat(q.length)); // same length, so offsets match `raw`
     if (BICEP_DIRECTIVE.test(line.trim())) {
-      add('suppression-no-issue');
-      header = false;
+      if (!ISSUE.test(raw)) add('suppression-no-issue');
+      seenCode = true;
       continue;
     }
-    if (inBlock) {
+    if (!line.trim()) closeRun();
+    let code = ''; // what is left of the line outside comments
+    let from = 0;
+    if (block) {
       const end = line.indexOf('*/');
-      note(end < 0 ? raw.replace(/^\s*\*?/, '') : raw.slice(0, end).replace(/^\s*\*?/, ''));
+      block.push(raw.slice(0, end < 0 ? undefined : end).replace(/^\s*\*?/, ''));
       if (end < 0) continue;
-      line = ' '.repeat(end + 2) + line.slice(end + 2);
-      inBlock = false;
+      flush(block);
+      block = null;
+      from = end + 2;
     }
-    const m = /(?<![\\:/])(?:\/\/|\/\*)/.exec(line); // not after `\` (a regex literal) or `:` (a bare URL)
-    if (line.trim() && !(m && !line.slice(0, m.index).trim())) header = false;
-    if (!m) continue;
-    const rest = raw.slice(m.index + 2);
-    if (m[0] === '//') {
-      if (!rest.startsWith('/')) note(rest); // `///` is a type reference, not prose
-    } else {
-      const end = rest.indexOf('*/');
-      note((end < 0 ? rest : rest.slice(0, end)).replace(/^\*/, ''));
-      inBlock = end < 0;
+    while (from < line.length) {
+      const m = COMMENT_START.exec(line.slice(from));
+      if (!m) {
+        code += line.slice(from);
+        break;
+      }
+      const at = from + m.index;
+      code += line.slice(from, at);
+      if (m[0] === '//') {
+        const body = raw.slice(at + 2);
+        if (!body.startsWith('/')) {
+          // `///` is a type reference, not prose
+          if (!code.trim()) (run ??= []).push(body);
+          else {
+            closeRun();
+            seenCode = true;
+            flush([body]);
+          }
+        }
+        break;
+      }
+      closeRun();
+      const end = line.indexOf('*/', at + 2);
+      if (end < 0) {
+        if (code.trim()) seenCode = true;
+        block = [raw.slice(at + 2).replace(/^\*/, '')];
+        break;
+      }
+      if (code.trim()) seenCode = true;
+      flush([raw.slice(at + 2, end).replace(/^\*/, '')]);
+      from = end + 2;
+    }
+    if (code.trim() && !code.startsWith('#!')) {
+      closeRun();
+      seenCode = true;
     }
   }
+  closeRun();
+  if (block) flush(block);
   return n;
 }
 

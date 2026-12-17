@@ -9,6 +9,6 @@
     "mode": "enforce"
   },
   "comments": {
-    "mode": "ratchet"
+    "mode": "enforce"
   }
 }

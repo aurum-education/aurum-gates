@@ -22,8 +22,8 @@ describe('comments gate', () => {
     assert.deepEqual(scanText('// The student sees the page for nowhere'), {});
   });
   it('flags commented-out code only', () => {
-    assert.deepEqual(scanText('x();\n// const a = 1;\n// foo(bar)\n// if (x) {'), { 'commented-out-code': 3 });
-    assert.deepEqual(scanText('x();\n// x = 1;\n// }'), { 'commented-out-code': 2 });
+    assert.deepEqual(scanText('x();\n// const a = 1;\n// foo(bar)\n// if (x) {'), { 'commented-out-code': 1 });
+    assert.deepEqual(scanText('x();\n// x = 1;\ny();\n// }'), { 'commented-out-code': 2 });
     assert.deepEqual(scanText('// the caller may not act on it, so it answers 404;'), {});
     assert.deepEqual(scanText('// Keep the rows sorted (stable).\n// See DS-001 §4.2'), {});
   });
@@ -39,6 +39,24 @@ describe('comments gate', () => {
     assert.deepEqual(scanText('x();\n/**\n * @example\n * const a = f(1);\n * @returns x\n */'), {});
     assert.deepEqual(scanText('x();\n/**\n * ```\n * f(1)\n * ```\n */'), {});
     assert.deepEqual(scanText('x();\n// temporary directory and temporary file'), {});
+  });
+  it('reads a comment whole: an id on a later line covers it, and a wrapped comment counts once', () => {
+    assert.deepEqual(scanText('x();\n// workaround for X\n// tracked in iso#3041'), {});
+    assert.deepEqual(scanText('x();\n// workaround for X\n// and for Y'), { 'excuse-phrase': 1 });
+    assert.deepEqual(scanText('x();\n/**\n * TODO later\n * done by iso#3041\n */'), {});
+  });
+  it('reads every comment on a line, and a block that closes mid-line', () => {
+    assert.deepEqual(scanText('x(); /* a */ // TODO z'), { 'todo-no-issue': 1 });
+    assert.deepEqual(scanText('switch (a) { case 1:// TODO z\n}'), { 'todo-no-issue': 1 });
+    assert.deepEqual(scanText('/* a\n b */ x(); // workaround'), { 'excuse-phrase': 1 });
+  });
+  it('exempts only the first comment block, and reads bicep', () => {
+    assert.deepEqual(scanText('// const a = 1;\n\n// const b = 2;\nx();'), { 'commented-out-code': 1 });
+    assert.deepEqual(scanText('// licence\nx();\n// const b = 2;'), { 'commented-out-code': 1 });
+    assert.deepEqual(scanText('param a string\n// TODO x\n#disable-next-line no-x\nresource r'), {
+      'todo-no-issue': 1,
+      'suppression-no-issue': 1,
+    });
   });
   it('flags a skipped-case note unless it cites an issue', () => {
     assert.deepEqual(scanText('} catch { // swallow the error'), { 'skipped-case': 1 });
@@ -59,6 +77,8 @@ describe('comments gate', () => {
     mkdirSync(join(root, 'src'));
     writeFileSync(join(root, 'src/a.ts'), '// TODO x\n');
     writeFileSync(join(root, 'src/a.test.ts'), '// TODO x\n');
+    mkdirSync(join(root, 'test/fixtures'), { recursive: true });
+    writeFileSync(join(root, 'test/fixtures/b.ts'), '// TODO x\n');
     assert.deepEqual(find({ root }), { 'src/a.ts': { 'todo-no-issue': 1 } });
   });
 });
