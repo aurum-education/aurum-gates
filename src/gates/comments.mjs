@@ -63,7 +63,7 @@ function classify(lines, add, skipCode) {
   const t = lines.join(' ').trim();
   if (!t) return;
   const cited = ISSUE.test(t);
-  const directive = DIRECTIVE.test(lines[0].trim());
+  const directive = lines.some((l) => DIRECTIVE.test(l.trim()));
   if (MARKER.test(t) && !cited) add('todo-no-issue');
   else if (EXCUSE.test(t) && !cited) add('excuse-phrase');
   else if (directive) {

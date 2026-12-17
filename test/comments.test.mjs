@@ -58,6 +58,11 @@ describe('comments gate', () => {
       'suppression-no-issue': 1,
     });
   });
+  it('finds a directive after an explanatory line of the same comment', () => {
+    assert.deepEqual(scanText('x();\n// the rule misreads this\n// eslint-disable-next-line no-x'), {
+      'suppression-no-issue': 1,
+    });
+  });
   it('flags a skipped-case note unless it cites an issue', () => {
     assert.deepEqual(scanText('} catch { // swallow the error'), { 'skipped-case': 1 });
     assert.deepEqual(scanText('// not handled iso#3041'), {});
