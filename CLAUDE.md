@@ -15,13 +15,13 @@ workspace). This repo links to them by ID (REQ-…, DS-…, ADR-…, step X.Y) a
 
 ## Commands
 
-| Task               | Command                                                               |
-| ------------------ | --------------------------------------------------------------------- |
-| Install            | `pnpm install` (no token needed)                                      |
-| Test               | `pnpm test` (`node --test`; JUnit report in `reports/`)               |
-| Format             | `pnpm format:check`                                                   |
-| Policy checks      | `pnpm check:no-skips` (after `pnpm test`) · `pnpm check:honest-tests` |
-| IaC what-if / plan | n/a — no infrastructure in this repo                                  |
+| Task               | Command                                                                                       |
+| ------------------ | --------------------------------------------------------------------------------------------- |
+| Install            | `pnpm install` (no token needed)                                                              |
+| Test               | `pnpm test` (`node --test`; JUnit report in `reports/`)                                       |
+| Format             | `pnpm format:check`                                                                           |
+| Policy checks      | `pnpm check:no-skips` (after `pnpm test`) · `pnpm check:honest-tests` · `pnpm check:comments` |
+| IaC what-if / plan | n/a — no infrastructure in this repo                                                          |
 
 ## Workspace rules apply
 
@@ -38,6 +38,7 @@ upward to get green (`baseline-raise: <gate> — <reason>` in the PR body, read 
 ## Repo-specific rules
 
 - One step per PR into `main`. PR description links the step file and lists AC evidence.
+- Comments say why, never excuse: no TODO, workaround, suppression or commented-out code without `iso#NNNN` (DS-059 §4.10).
 - **Zero runtime dependencies**, plain ESM JavaScript (Node ≥ 22.12), no build step: the tag's files are what consumers run.
 - **A tag is never moved or deleted.** A release is the `version` in `package.json` on `main`: `release.yml` tags `vX.Y.Z` when none exists. Consumers pin the tarball of that tag.
 - A gate that needs a tool (jscpd, DS-059 §4.5) lists it as a dev dependency of the consuming repo, not here.

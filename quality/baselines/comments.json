@@ -1,0 +1,5 @@
+{
+  "sast/rules/aurum.tsx": {
+    "suppression-no-issue": 1
+  }
+}
