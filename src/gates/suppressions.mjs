@@ -8,8 +8,8 @@ import { join } from 'node:path';
 const SKIP_DIRS = new Set(['node_modules', 'dist', 'coverage', '.git', 'reports']);
 // Build output folders are skipped at the repo root only: `src/build/` is source.
 const ROOT_SKIP_DIRS = new Set(['build', '.next', 'out']);
-const SOURCE = /\.[cm]?[jt]sx?$/;
-const TEST =
+export const SOURCE = /\.[cm]?[jt]sx?$/;
+export const TEST =
   /\.(?:test|spec)\.[cm]?[jt]sx?$|(?:^|\/)(?:e2e|test|tests|__tests__|fixtures)\/|(?:^|\/)(?:testing|[^/]*-testing)\.[cm]?[jt]sx?$/;
 const MIN_REASON = 10;
 
@@ -88,12 +88,13 @@ export function scanText(text) {
   return n;
 }
 
-function* walk(root, dir = '') {
+export function* walk(root, dir = '', source = SOURCE) {
   for (const entry of readdirSync(join(root, dir), { withFileTypes: true })) {
     const path = dir ? `${dir}/${entry.name}` : entry.name;
     if (entry.isDirectory()) {
-      if (!SKIP_DIRS.has(entry.name) && !(dir === '' && ROOT_SKIP_DIRS.has(entry.name))) yield* walk(root, path);
-    } else if (SOURCE.test(entry.name) && !TEST.test(path) && !entry.name.endsWith('.d.ts')) yield path;
+      if (!SKIP_DIRS.has(entry.name) && !(dir === '' && ROOT_SKIP_DIRS.has(entry.name)))
+        yield* walk(root, path, source);
+    } else if (source.test(entry.name) && !TEST.test(path) && !entry.name.endsWith('.d.ts')) yield path;
   }
 }
 

@@ -8,5 +8,6 @@ import { honestTests } from './honest-tests.mjs';
 import { duplication } from './duplication.mjs';
 import { lintBans } from './lint-bans.mjs';
 import { suppressions } from './suppressions.mjs';
+import { comments } from './comments.mjs';
 
-export const GATES = { sast, 'honest-tests': honestTests, 'lint-bans': lintBans, suppressions, duplication };
+export const GATES = { sast, 'honest-tests': honestTests, 'lint-bans': lintBans, suppressions, duplication, comments };

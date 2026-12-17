@@ -104,6 +104,11 @@ absent), `run` fails on a rise or a fall, `tighten` lowers.
   `eslint.config.js`. The repo lists `eslint`, `typescript-eslint` and `eslint-plugin-security` itself (zero dependencies here).
 - `suppressions` is a text scan of non-test source: `any`, `@ts-ignore`/`-nocheck`/`-expect-error`, `eslint-disable`, and each
   directive without a reason (at least 10 characters: ` -- <reason>` after an `eslint-disable`, any text after a `@ts-` directive).
+- `comments` (DS-059 §4.10, G8): a comment says why, never excuses. Per-file counts of `TODO`/`FIXME`/`HACK`/`XXX`, excuse
+  phrases (`workaround`, `for now`, `stopgap`, `quick fix`, `band-aid`, `kludge`) and suppression directives
+  (`eslint-disable`, `@ts-*`, `nolint`, `noqa`, `nosemgrep`, Bicep `#disable-next-line`) that do not cite `iso#NNNN`; the
+  report-only rules `commented-out-code` and `skipped-case` are shown, never failing, for 14 days. Tests and fixtures are not read.
+  Run `pnpm check:comments`; baseline `quality/baselines/comments.json`.
 
 ```js
 // eslint.bans.config.mjs

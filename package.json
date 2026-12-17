@@ -1,6 +1,6 @@
 {
   "name": "@jmal1/aurum-gates",
-  "version": "1.17.0",
+  "version": "1.18.0",
   "description": "Aurum quality gate mechanics: modes, shrink-only baselines, the failure message and the baseline guard (DS-059 §4.1).",
   "license": "UNLICENSED",
   "type": "module",
@@ -33,7 +33,8 @@
     "test:rules": "semgrep --test --config sast/rules sast/rules",
     "format:check": "prettier --check .",
     "check:no-skips": "node scripts/check-no-skips.mjs",
-    "check:honest-tests": "node bin/aurum-gates.mjs run honest-tests"
+    "check:honest-tests": "node bin/aurum-gates.mjs run honest-tests",
+    "check:comments": "node bin/aurum-gates.mjs run comments"
   },
   "devDependencies": {
     "eslint": "9.39.5",

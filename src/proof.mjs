@@ -26,7 +26,7 @@ export const RULES = {
 /** Paths whose changes are kept on the base so a fix that adds a helper its test needs still runs (DS-059 §4.3 step 3). */
 export const SUPPORT =
   /(^|\/)(test|tests|__tests__|__mocks__|__fixtures__|__snapshots__|fixtures|mocks|test-support|e2e)\/|-snapshots\/|\.snap$|\.(?:test|spec)\.[cm]?[jt]sx?$/;
-const ANSI = /\u001b\[[0-9;]*m/g; // eslint-disable-line no-control-regex -- colour codes in runner messages
+const ANSI = /\u001b\[[0-9;]*m/g; // eslint-disable-line no-control-regex -- colour codes in runner messages (iso#3047)
 const TIMEOUT_MS = 10 * 60 * 1000;
 
 /** `<path>::<name>` from the PR's regression-test line, or `{ none }` for `none — <reason>`. */
