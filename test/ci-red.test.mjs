@@ -479,6 +479,13 @@ describe('file mode: file, dedupe, close on green', () => {
     assert.match(g.issues[0].body, /<!-- signature: Set up job:failure -->/);
     assert.match(g.issues[0].body, /Resilience: same transient signature twice/);
   });
+  it('a real failing step twice never asks for a retry PR', async () => {
+    const g = github();
+    await report(g);
+    await report(g, { id: 405, html_url: 'https://x/runs/405' });
+    assert.match(g.issues[0].body, /Red runs: 2\n/);
+    assert.doesNotMatch(g.issues[0].body, /Resilience:/);
+  });
   it('two runs red at once leave one open issue: the later one closes as a duplicate', async () => {
     const g = github();
     g.beforePost(() => {
