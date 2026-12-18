@@ -1,0 +1,337 @@
+// `aurum-gates report-failure` (PLAN-self-healing-ci, step A): turns one finished workflow run into the issue actions the
+// plan describes. In mode `report` it only returns them, so the caller logs "would file …" and nothing is written;
+// `file` arrives in step B2. Reads run metadata only: never a commit message, PR title, branch name or log text
+// (workspace non-negotiable 2). Counts, IDs, job and step names and run links.
+import { createHash } from 'node:crypto';
+import { readJson } from './gate.mjs';
+
+export const GATE = 'ci-red';
+export const CI_MODES = ['off', 'report', 'file'];
+export const LABEL = 'ci-red';
+export const NIGHTLY = 'nightly';
+export const FAILED = new Set(['failure', 'timed_out', 'startup_failure']);
+export const REPORTER_NAME = 'CI · Report failure'; // the caller and the reusable workflow both start with it
+export const DEPENDABOT = 'dependabot[bot]';
+export const ESCALATE_AFTER_MS = 48 * 36e5;
+export const REOPEN_WINDOW_MS = 7 * 864e5;
+export const MASS_AFTER = 5; // more than this many new fingerprints in one hour is one mass failure
+export const CAP_PER_HOUR = 10;
+const HOUR = 36e5;
+// Release, deploy and ops runs are never rerun: a half-applied deploy is not idempotent.
+const NO_RERUN = /^(release|deploy|spasync|ops-|promote|rollback|failover|keymaint)/;
+const DEPLOY = /^(release|deploy|spasync|ops-)/;
+const SECURITY = /^(scan|osv|sast)/;
+/** Runner-infrastructure steps whose failure is transient: `<step name>:<conclusion>` (never message text). */
+export const TRANSIENT = new Set(['Set up job:failure', 'Initialize containers:failure']);
+
+const marker = (fp) => `<!-- ci-red: ${fp} -->`;
+const slug = (s) =>
+  String(s)
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '');
+const base = (path = '') =>
+  path
+    .split('/')
+    .pop()
+    .replace(/\.ya?ml$/, '');
+/** A matrix leg is part of the job name in parentheses: `unit (shard 2)` and `unit (shard 3)` are one job. */
+export const jobKey = (name) => String(name).replace(/\s*\([^)]*\)\s*$/, '');
+
+/** `<repo>-<workflow>-<job>`, `-pr<n>` for a dependabot PR; at most 64 characters, long names end in a short hash. */
+export function fingerprint({ repo, workflow, job, pr }) {
+  const full = [repo.split('/').pop(), workflow, jobKey(job)].map(slug).join('-') + (pr ? `-pr${pr}` : '');
+  if (full.length <= 64) return full;
+  return `${full.slice(0, 53)}-${createHash('sha256').update(full).digest('hex').slice(0, 10)}`;
+}
+
+/** The mode and exclude list from `quality/gates.json`. A repo with no `ci-red` entry is in report. */
+export function readConfig(root) {
+  const gates = readJson(root, 'quality/gates.json');
+  const entry = gates?.[GATE];
+  if (entry === undefined) return { mode: 'report', exclude: [] };
+  if (!CI_MODES.includes(entry.mode)) throw new Error(`gate "${GATE}" mode must be one of ${CI_MODES.join(', ')}`);
+  const exclude = entry.exclude ?? [];
+  if (!Array.isArray(exclude) || exclude.some((n) => typeof n !== 'string'))
+    throw new Error(`gate "${GATE}" exclude must be a list of workflow names`);
+  return { mode: entry.mode, exclude };
+}
+
+/** Whether a finished run is reported, and why not. `green` is a success, which only closes issues. */
+export function triage(run, exclude = []) {
+  if (run.name.startsWith(REPORTER_NAME)) return { skip: 'loop' };
+  if (exclude.includes(run.name)) return { skip: 'exclude-list' };
+  const pr = run.event === 'pull_request' || run.event === 'pull_request_target';
+  const bot = run.actor?.login === DEPENDABOT;
+  if (pr && !bot) return { skip: 'pull-request' };
+  if (run.conclusion === 'success') return { green: true };
+  if (FAILED.has(run.conclusion)) return { green: false };
+  return { skip: `conclusion-${run.conclusion}` };
+}
+
+/** `sev1`: deploy or release red on main, or the workflow's own previous run on main was red too. */
+export function severity({ run, job, prevConclusion, redSince, now }) {
+  const file = base(run.path);
+  const onMain = run.head_branch === 'main';
+  if (onMain && (DEPLOY.test(file) || FAILED.has(prevConclusion))) return 'sev1';
+  if (SECURITY.test(file) || SECURITY.test(slug(job)) || (redSince && now - new Date(redSince) > ESCALATE_AFTER_MS))
+    return 'sev2';
+  return 'sev3';
+}
+
+const rank = { sev1: 1, sev2: 2, sev3: 3 };
+/** A sha-parent issue takes the highest severity of its members. */
+export const highest = (sevs) => sevs.reduce((a, b) => (rank[b] < rank[a] ? b : a));
+
+const field = (text, name) => new RegExp(`^${name}: (.+)$`, 'm').exec(text ?? '')?.[1];
+const labelsOf = (i) => (i.labels ?? []).map((l) => (typeof l === 'string' ? l : l.name));
+
+export function bodyOf({ fp, since, last, runs, run, sha, job, steps, annotations, status, signature, extra = [] }) {
+  return [
+    marker(fp),
+    `Red since: ${since}`,
+    `Last red: ${last}`,
+    `Red runs: ${runs}`,
+    `Last run: ${run}`,
+    `Head sha: ${sha}`,
+    `Failed job: ${job}`,
+    `Failed steps: ${steps.join(', ') || 'none'}`,
+    `Annotations: ${annotations}`,
+    ...(signature ? [`<!-- signature: ${signature} -->`] : []),
+    ...extra,
+    `Status: ${status}`,
+  ].join('\n');
+}
+
+const failedSteps = (job) => (job.steps ?? []).filter((s) => FAILED.has(s.conclusion)).map((s) => s.name);
+
+/**
+ * What one run asks for, as a list of `{ op, ... }`. Pure: everything GitHub knows comes in as arguments.
+ *   run      the `workflow_run` of the event
+ *   jobs     the jobs of this run attempt (`[]` for a startup failure)
+ *   prior    the jobs of the previous attempt, for a run that passed on a rerun
+ *   history  { prev } conclusion of the workflow's previous run on main
+ *   issues   issues of the labels `ci-red` and `nightly` changed in the last 7 days, open and closed
+ *   shaRuns  names of the workflows failing on this head sha
+ *   prStates `{ <number>: 'open' | 'closed' }` for the open dependabot issues
+ */
+export function plan({
+  repo,
+  run,
+  jobs,
+  prior = [],
+  history = {},
+  issues = [],
+  shaRuns = [],
+  prStates = {},
+  exclude,
+  now,
+}) {
+  const verdict = triage(run, exclude);
+  const ops = [];
+  const pr = run.event === 'pull_request' ? run.pull_requests?.[0]?.number : undefined;
+  const label = run.event === 'schedule' ? NIGHTLY : LABEL;
+  const open = (fp) => issues.find((i) => i.state === 'open' && !i.pull_request && (i.body ?? '').includes(marker(fp)));
+  const closed = (fp) =>
+    issues.find(
+      (i) =>
+        i.state === 'closed' &&
+        !i.pull_request &&
+        (i.body ?? '').includes(marker(fp)) &&
+        now - new Date(i.closed_at) <= REOPEN_WINDOW_MS,
+    );
+  const fpOf = (job) => fingerprint({ repo, workflow: run.name, job, pr });
+
+  // A dependabot issue closes when its PR is closed or merged, whatever this run was.
+  for (const [n, state] of Object.entries(prStates)) {
+    const found = issues.find(
+      (i) => i.state === 'open' && (i.body ?? '').match(new RegExp(`^<!-- ci-red: \\S+-pr${n} -->`)),
+    );
+    if (found && state !== 'open') ops.push({ op: 'close', issue: found.number, why: `pr${n}-${state}` });
+  }
+  if (verdict.skip) return [...ops, { op: 'skip', why: verdict.skip }];
+
+  if (verdict.green) {
+    const flaky = run.run_attempt > 1;
+    const flakyFps = new Set(prior.filter((j) => FAILED.has(j.conclusion)).map((j) => fpOf(j.name)));
+    // A skipped job (a path decision) is not green.
+    for (const job of jobs.filter((j) => j.conclusion === 'success')) {
+      const fp = fpOf(job.name);
+      const found = open(fp);
+      if (!found) continue;
+      if (flaky && flakyFps.has(fp)) ops.push({ op: 'flaky', issue: found.number, fp });
+      ops.push(
+        run.event === 'schedule'
+          ? { op: 'green', issue: found.number, fp }
+          : { op: 'close', issue: found.number, why: 'green' },
+      );
+    }
+    return ops.length ? ops : [{ op: 'skip', why: 'green-no-issue' }];
+  }
+
+  const failed = jobs.filter((j) => FAILED.has(j.conclusion));
+  // A workflow file that never ran a job has no job to name: the workflow is the unit.
+  const units = failed.length ? failed : [{ name: 'workflow', steps: [], annotations: 0 }];
+  const seen = new Set();
+  const adds = [];
+  for (const job of units) {
+    const fp = fpOf(job.name);
+    if (seen.has(fp)) continue; // matrix legs of one job count once
+    seen.add(fp);
+    const steps = failedSteps(job);
+    const found = open(fp);
+    const sha = run.head_sha;
+    const common = {
+      fp,
+      label,
+      job: jobKey(job.name),
+      steps,
+      annotations: job.annotations ?? 0,
+      run: run.html_url,
+      sha,
+    };
+    const redSince = found ? (field(found.body, 'Red since') ?? run.created_at) : run.created_at;
+    const sev =
+      run.event === 'schedule'
+        ? severity({ run, job: job.name, redSince, now })
+        : severity({ run, job: job.name, prevConclusion: history.prev, redSince, now });
+    const signature = steps.length ? `${steps[0]}:${job.conclusion}` : undefined;
+    const rerun = run.run_attempt === 1 && !NO_RERUN.test(base(run.path)) && signature && TRANSIENT.has(signature);
+    if (found) {
+      if (field(found.body, 'Last run') === run.html_url) {
+        ops.push({ op: 'noop', issue: found.number, fp, why: 'run-counted' });
+        continue;
+      }
+      const again = signature && (found.body ?? '').includes(`<!-- signature: ${signature} -->`);
+      ops.push({
+        op: 'update',
+        issue: found.number,
+        ...common,
+        sev,
+        runs: Number(field(found.body, 'Red runs') ?? 0) + 1,
+        since: redSince,
+        ...(again ? { resilience: signature } : {}),
+      });
+    } else if (closed(fp)) {
+      const prev = closed(fp);
+      ops.push({
+        op: 'reopen',
+        issue: prev.number,
+        ...common,
+        sev,
+        runs: Number(field(prev.body, 'Red runs') ?? 0) + 1,
+        since: field(prev.body, 'Red since') ?? run.created_at,
+        dropLabel: 'fix-queued',
+      });
+    } else {
+      adds.push({ op: 'file', ...common, sev, runs: 1, since: run.created_at });
+    }
+    if (rerun) ops.push({ op: 'rerun', run: run.id, signature });
+  }
+
+  // Mass failure: past five new fingerprints within the hour, one issue lists them (a registry or GitHub outage).
+  const recent = issues.filter((i) => !i.pull_request && now - new Date(i.created_at) <= HOUR);
+  const massOpen = issues.find((i) => i.state === 'open' && (i.body ?? '').includes(marker('mass')));
+  if (massOpen || recent.length + adds.length > MASS_AFTER) {
+    if (adds.length) ops.push({ op: 'mass', issue: massOpen?.number, fps: adds.map((a) => a.fp) });
+    return ops;
+  }
+  const room = Math.max(0, CAP_PER_HOUR - recent.length);
+  ops.push(...adds.slice(0, room), ...adds.slice(room).map((a) => ({ op: 'capped', fp: a.fp })));
+
+  // One parent per head sha when several workflows fail on it (pushes only: a schedule's sha is just main's head).
+  const names = [...new Set([...shaRuns, run.name])].filter(
+    (n) => !n.startsWith(REPORTER_NAME) && !exclude.includes(n),
+  );
+  if (run.event === 'push' && names.length > 1)
+    ops.push({
+      op: 'parent',
+      fp: `sha-${run.head_sha.slice(0, 7)}`,
+      sha: run.head_sha,
+      workflows: names.sort(),
+      sev: highest(
+        ops
+          .filter((o) => o.sev)
+          .map((o) => o.sev)
+          .concat('sev3'),
+      ),
+    });
+  return ops;
+}
+
+export const describe = (o) => {
+  const sev = o.sev ? ` ${o.sev}` : '';
+  switch (o.op) {
+    case 'file':
+      return `would file ${o.fp}${sev} [${o.label}] ${o.job}`;
+    case 'update':
+      return `would update #${o.issue} ${o.fp}${sev} (${o.runs} red runs)${o.resilience ? ', asks for a resilience PR' : ''}`;
+    case 'reopen':
+      return `would reopen #${o.issue} ${o.fp}${sev} (${o.runs} red runs), drop ${o.dropLabel}`;
+    case 'close':
+      return `would close #${o.issue} (${o.why})`;
+    case 'green':
+      return `would count a green night on #${o.issue} ${o.fp}`;
+    case 'flaky':
+      return `would label #${o.issue} flaky`;
+    case 'rerun':
+      return `would rerun failed jobs of run ${o.run} once (${o.signature})`;
+    case 'mass':
+      return `would ${o.issue ? `add to mass failure #${o.issue}` : 'file one mass failure'}: ${o.fps.join(', ')}`;
+    case 'parent':
+      return `would file parent ${o.fp}${sev} for ${o.workflows.join(', ')}`;
+    case 'capped':
+      return `over ${CAP_PER_HOUR} issues this hour, would not file ${o.fp}`;
+    case 'noop':
+      return `#${o.issue} already counts this run`;
+    default:
+      return `skip: ${o.why}`;
+  }
+};
+
+/** Reads what the plan needs and returns `{ mode, lines }`. `gh(path, { method, body })` is the GitHub API. */
+export async function reportFailure({ gh, repo, event, config, now = new Date() }) {
+  const run = event.workflow_run;
+  if (!run) throw new Error('the event is not a workflow_run');
+  if (config.mode === 'file') throw new Error('mode "file" arrives in step B2; use "report"');
+  if (config.mode === 'off') return { lines: ['ci-red is off'] };
+  const verdict = triage(run, config.exclude);
+  const since = new Date(now - REOPEN_WINDOW_MS).toISOString();
+  const issues = [];
+  for (const l of [LABEL, NIGHTLY])
+    issues.push(...(await gh(`/repos/${repo}/issues?labels=${l}&state=all&since=${since}&per_page=100`)));
+  const prStates = {};
+  for (const i of issues.filter((x) => x.state === 'open')) {
+    const n = /^<!-- ci-red: \S+-pr(\d+) -->/m.exec(i.body ?? '')?.[1];
+    if (n && !(n in prStates)) prStates[n] = (await gh(`/repos/${repo}/pulls/${n}`)).state;
+  }
+  let jobs = [];
+  let prior = [];
+  let history = {};
+  let shaRuns = [];
+  if (!verdict.skip) {
+    const list = async (path) => (await gh(path)).jobs ?? [];
+    jobs =
+      run.conclusion === 'startup_failure'
+        ? []
+        : await list(`/repos/${repo}/actions/runs/${run.id}/jobs?per_page=100&filter=latest`);
+    for (const j of jobs.filter((x) => FAILED.has(x.conclusion) && x.check_run_url)) {
+      j.annotations = (await gh(j.check_run_url.replace('https://api.github.com', ''))).output?.annotations_count ?? 0;
+    }
+    if (verdict.green && run.run_attempt > 1)
+      prior = await list(`/repos/${repo}/actions/runs/${run.id}/attempts/${run.run_attempt - 1}/jobs?per_page=100`);
+    if (!verdict.green && run.head_branch === 'main') {
+      const runs =
+        (await gh(`/repos/${repo}/actions/workflows/${run.workflow_id}/runs?branch=main&status=completed&per_page=2`))
+          .workflow_runs ?? [];
+      history = { prev: runs.find((r) => r.id !== run.id)?.conclusion };
+    }
+    if (!verdict.green && run.event === 'push')
+      shaRuns = (
+        (await gh(`/repos/${repo}/actions/runs?head_sha=${run.head_sha}&status=failure&per_page=100`)).workflow_runs ??
+        []
+      ).map((r) => r.name);
+  }
+  const ops = plan({ repo, run, jobs, prior, history, issues, shaRuns, prStates, exclude: config.exclude, now });
+  return { lines: ops.map(describe), ops };
+}

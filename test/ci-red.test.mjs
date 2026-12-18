@@ -1,0 +1,321 @@
+// PLAN-self-healing-ci step A: what one finished run asks for. Each rule has a case that reports and a case that does not.
+import assert from 'node:assert/strict';
+import { mkdtempSync, mkdirSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { describe, it } from 'node:test';
+import { main } from '../src/cli.mjs';
+import { fingerprint, plan, readConfig, reportFailure, severity, triage } from '../src/ci-red.mjs';
+
+const NOW = new Date('2026-12-18T10:00:00Z');
+const REPO = 'o/web';
+const run = (extra = {}) => ({
+  id: 100,
+  name: 'pr',
+  path: '.github/workflows/pr.yml',
+  event: 'push',
+  conclusion: 'failure',
+  head_branch: 'main',
+  head_sha: 'abcdef1234567',
+  run_attempt: 1,
+  html_url: 'https://x/runs/100',
+  created_at: '2026-12-18T09:00:00Z',
+  actor: { login: 'someone' },
+  ...extra,
+});
+const job = (name, conclusion = 'failure', step = 'Run tests') => ({
+  name,
+  conclusion,
+  steps: [{ name: step, conclusion }],
+  annotations: 2,
+});
+const ops = (args) => plan({ repo: REPO, jobs: [job('unit (shard 1)')], issues: [], exclude: [], now: NOW, ...args });
+const issue = (fp, extra = {}) => ({
+  number: 7,
+  state: 'open',
+  created_at: '2026-12-17T09:00:00Z',
+  labels: [{ name: 'ci-red' }],
+  body: `<!-- ci-red: ${fp} -->\nRed since: 2026-12-17T09:00:00Z\nLast red: 2026-12-17T09:00:00Z\nRed runs: 1\nLast run: https://x/runs/1`,
+  ...extra,
+});
+const FP = 'web-pr-unit';
+
+describe('triage: which runs are reported', () => {
+  it('reports failure, timed_out and startup_failure; never cancelled', () => {
+    for (const c of ['failure', 'timed_out', 'startup_failure'])
+      assert.deepEqual(triage(run({ conclusion: c })), { green: false });
+    assert.equal(triage(run({ conclusion: 'cancelled' })).skip, 'conclusion-cancelled');
+  });
+  it('excludes a PR run, but not a dependabot PR run', () => {
+    assert.equal(triage(run({ event: 'pull_request' })).skip, 'pull-request');
+    assert.deepEqual(triage(run({ event: 'pull_request', actor: { login: 'dependabot[bot]' } })), { green: false });
+  });
+  it('excludes the reporter itself (loop) and a workflow on the exclude list (double filing)', () => {
+    assert.equal(triage(run({ name: 'CI · Report failure caller' })).skip, 'loop');
+    assert.equal(triage(run({ name: 'nightly' }), ['nightly']).skip, 'exclude-list');
+    assert.deepEqual(triage(run({ name: 'nightly' }), ['other']), { green: false });
+  });
+});
+
+describe('fingerprint', () => {
+  it('strips the matrix suffix and slugs the names', () => {
+    assert.equal(fingerprint({ repo: REPO, workflow: 'PR · Checks', job: 'unit (shard 2/4)' }), 'web-pr-checks-unit');
+  });
+  it('adds the PR number for dependabot and keeps a long name under 64 with a hash', () => {
+    assert.equal(fingerprint({ repo: REPO, workflow: 'pr', job: 'unit', pr: 12 }), 'web-pr-unit-pr12');
+    const long = fingerprint({ repo: REPO, workflow: 'w'.repeat(80), job: 'unit' });
+    assert.ok(long.length <= 64 && /-[0-9a-f]{10}$/.test(long));
+  });
+});
+
+describe('plan: file, count and label', () => {
+  it('files one issue per failing job, matrix legs once, ci-red on a push', () => {
+    const r = ops({ run: run(), jobs: [job('unit (shard 1)'), job('unit (shard 2)')] });
+    assert.deepEqual(
+      r.map((o) => [o.op, o.fp, o.label]),
+      [['file', FP, 'ci-red']],
+    );
+  });
+  it('uses the nightly label on a schedule run', () => {
+    assert.equal(ops({ run: run({ event: 'schedule' }) })[0].label, 'nightly');
+  });
+  it('counts a second red run on the open issue and never counts one run twice', () => {
+    const [u] = ops({ run: run({ html_url: 'https://x/runs/2' }), issues: [issue(FP)] });
+    assert.equal(u.op, 'update');
+    assert.equal(u.runs, 2);
+    assert.equal(u.since, '2026-12-17T09:00:00Z');
+    assert.equal(ops({ run: run({ html_url: 'https://x/runs/1' }), issues: [issue(FP)] })[0].op, 'noop');
+  });
+  it('a startup failure has no job: the workflow is the unit', () => {
+    const r = ops({ run: run({ conclusion: 'startup_failure' }), jobs: [] });
+    assert.equal(r[0].fp, 'web-pr-workflow');
+  });
+  it('skips a PR run without touching issues', () => {
+    assert.deepEqual(ops({ run: run({ event: 'pull_request' }) }), [{ op: 'skip', why: 'pull-request' }]);
+  });
+});
+
+describe('severity', () => {
+  const j = 'unit';
+  it('sev1 for a deploy or release workflow red on main, or two red runs in a row on main', () => {
+    assert.equal(severity({ run: run({ path: '.github/workflows/release.yml' }), job: j, now: NOW }), 'sev1');
+    assert.equal(severity({ run: run(), job: j, prevConclusion: 'failure', now: NOW }), 'sev1');
+    assert.equal(severity({ run: run(), job: j, prevConclusion: 'success', now: NOW }), 'sev3');
+  });
+  it('a deploy off main is not sev1', () => {
+    assert.equal(
+      severity({ run: run({ path: '.github/workflows/release.yml', head_branch: 'x' }), job: j, now: NOW }),
+      'sev3',
+    );
+  });
+  it('sev2 for red over 48 hours and for scan, osv or sast', () => {
+    assert.equal(severity({ run: run(), job: j, redSince: '2026-12-15T09:00:00Z', now: NOW }), 'sev2');
+    assert.equal(severity({ run: run(), job: j, redSince: '2026-12-18T01:00:00Z', now: NOW }), 'sev3');
+    assert.equal(severity({ run: run({ path: '.github/workflows/sast.yml' }), job: j, now: NOW }), 'sev2');
+    assert.equal(severity({ run: run(), job: 'osv scan', now: NOW }), 'sev2');
+  });
+});
+
+describe('plan: grouping by sha and mass failure', () => {
+  it('files a parent per head sha with the highest severity of its members', () => {
+    const r = ops({ run: run({ path: '.github/workflows/release.yml', name: 'release' }), shaRuns: ['pr', 'release'] });
+    const parent = r.find((o) => o.op === 'parent');
+    assert.deepEqual([parent.fp, parent.workflows, parent.sev], ['sha-abcdef1', ['pr', 'release'], 'sev1']);
+    assert.equal(
+      ops({ run: run(), shaRuns: ['pr'] }).some((o) => o.op === 'parent'),
+      false,
+    );
+  });
+  it('a schedule run is not grouped by sha', () => {
+    assert.equal(
+      ops({ run: run({ event: 'schedule' }), shaRuns: ['pr', 'nightly'] }).some((o) => o.op === 'parent'),
+      false,
+    );
+  });
+  it('past five new fingerprints in an hour one mass issue lists them, and later ones join it', () => {
+    const recent = Array.from({ length: 5 }, (_, i) =>
+      issue(`x${i}`, { number: i + 20, created_at: '2026-12-18T09:30:00Z' }),
+    );
+    const [m] = ops({ run: run(), issues: recent });
+    assert.deepEqual([m.op, m.issue, m.fps], ['mass', undefined, [FP]]);
+    const mass = issue('mass', { number: 40, created_at: '2026-12-18T09:31:00Z' });
+    assert.deepEqual(ops({ run: run(), issues: [mass] })[0], { op: 'mass', issue: 40, fps: [FP] });
+  });
+  it('five or fewer in the hour file normally', () => {
+    const recent = Array.from({ length: 4 }, (_, i) =>
+      issue(`x${i}`, { number: i + 20, created_at: '2026-12-18T09:30:00Z' }),
+    );
+    assert.equal(ops({ run: run(), issues: recent })[0].op, 'file');
+  });
+});
+
+describe('plan: close, reopen, flaky', () => {
+  const green = (extra = {}) => run({ conclusion: 'success', ...extra });
+  it('closes on one green run of the failed job; a skipped job is not green', () => {
+    const r = ops({ run: green(), jobs: [job('unit', 'success')], issues: [issue(FP)] });
+    assert.deepEqual(r, [{ op: 'close', issue: 7, why: 'green' }]);
+    assert.deepEqual(ops({ run: green(), jobs: [job('unit', 'skipped')], issues: [issue(FP)] }), [
+      { op: 'skip', why: 'green-no-issue' },
+    ]);
+  });
+  it('a schedule run counts a green night instead of closing', () => {
+    assert.equal(
+      ops({ run: green({ event: 'schedule' }), jobs: [job('unit', 'success')], issues: [issue(FP)] })[0].op,
+      'green',
+    );
+  });
+  it('reopens an issue closed within 7 days and drops fix-queued; older files a new one', () => {
+    const closed = (at) =>
+      issue(FP, { state: 'closed', closed_at: at, labels: [{ name: 'ci-red' }, { name: 'fix-queued' }] });
+    const [r] = ops({ run: run(), issues: [closed('2026-12-15T00:00:00Z')] });
+    assert.deepEqual([r.op, r.issue, r.runs, r.dropLabel], ['reopen', 7, 2, 'fix-queued']);
+    assert.equal(ops({ run: run(), issues: [closed('2026-12-01T00:00:00Z')] })[0].op, 'file');
+  });
+  it('labels flaky when the run passed on a rerun and the first attempt failed that job', () => {
+    const r = ops({
+      run: green({ run_attempt: 2 }),
+      jobs: [job('unit', 'success')],
+      prior: [job('unit')],
+      issues: [issue(FP)],
+    });
+    assert.deepEqual(
+      r.map((o) => o.op),
+      ['flaky', 'close'],
+    );
+    assert.deepEqual(
+      ops({
+        run: green({ run_attempt: 1 }),
+        jobs: [job('unit', 'success')],
+        prior: [job('unit')],
+        issues: [issue(FP)],
+      }).map((o) => o.op),
+      ['close'],
+    );
+  });
+  it('closes a dependabot issue when its PR is closed or merged', () => {
+    const dep = issue('web-pr-unit-pr12');
+    const r = ops({
+      run: run({ event: 'pull_request', actor: { login: 'dependabot[bot]' }, pull_requests: [{ number: 13 }] }),
+      issues: [dep],
+      prStates: { 12: 'closed' },
+    });
+    assert.deepEqual(r[0], { op: 'close', issue: 7, why: 'pr12-closed' });
+    assert.equal(ops({ run: run(), issues: [dep], prStates: { 12: 'open' } })[0].op, 'file');
+  });
+});
+
+describe('plan: the one rerun', () => {
+  const infra = [{ name: 'unit', conclusion: 'failure', steps: [{ name: 'Set up job', conclusion: 'failure' }] }];
+  it('reruns once for an allow-listed runner signature on attempt 1', () => {
+    const r = ops({ run: run(), jobs: infra });
+    assert.deepEqual(
+      r.find((o) => o.op === 'rerun'),
+      { op: 'rerun', run: 100, signature: 'Set up job:failure' },
+    );
+  });
+  it('never reruns a deploy, a second attempt, or a signature off the list', () => {
+    assert.equal(
+      ops({ run: run({ path: '.github/workflows/ops-release.yml' }), jobs: infra }).some((o) => o.op === 'rerun'),
+      false,
+    );
+    assert.equal(
+      ops({ run: run({ run_attempt: 2 }), jobs: infra }).some((o) => o.op === 'rerun'),
+      false,
+    );
+    assert.equal(
+      ops({ run: run() }).some((o) => o.op === 'rerun'),
+      false,
+    );
+  });
+  it('the same signature twice asks for a resilience PR', () => {
+    const seen = issue(FP, { body: `${issue(FP).body}\n<!-- signature: Set up job:failure -->` });
+    const [u] = ops({ run: run({ html_url: 'https://x/runs/3' }), jobs: infra, issues: [seen] });
+    assert.equal(u.resilience, 'Set up job:failure');
+  });
+});
+
+describe('readConfig and reportFailure', () => {
+  const rootWith = (gates) => {
+    const root = mkdtempSync(join(tmpdir(), 'cired-'));
+    mkdirSync(join(root, 'quality'));
+    writeFileSync(join(root, 'quality/gates.json'), JSON.stringify(gates));
+    return root;
+  };
+  it('defaults to report and reads mode and exclude', () => {
+    assert.deepEqual(readConfig(rootWith({})), { mode: 'report', exclude: [] });
+    assert.deepEqual(readConfig(rootWith({ 'ci-red': { mode: 'report', exclude: ['nightly'] } })), {
+      mode: 'report',
+      exclude: ['nightly'],
+    });
+  });
+  it('refuses an unknown mode and a bad exclude list', () => {
+    assert.throws(() => readConfig(rootWith({ 'ci-red': { mode: 'enforce' } })), /mode must be one of/);
+    assert.throws(() => readConfig(rootWith({ 'ci-red': { mode: 'report', exclude: 'x' } })), /exclude must be a list/);
+  });
+  const fake =
+    (calls = []) =>
+    async (path, opts = {}) => {
+      calls.push({ method: opts.method ?? 'GET', path: path.split('?')[0] });
+      if (path.includes('/issues?')) return [];
+      if (path.includes('/jobs')) return { jobs: [job('unit')] };
+      if (path.includes('/workflows/')) return { workflow_runs: [{ id: 99, conclusion: 'failure' }] };
+      if (path.includes('/actions/runs?')) return { workflow_runs: [{ name: 'pr' }] };
+      return {};
+    };
+  it('in report mode only reads: no POST, PATCH or PUT', async () => {
+    const calls = [];
+    const { lines } = await reportFailure({
+      gh: fake(calls),
+      repo: REPO,
+      event: { workflow_run: run({ workflow_id: 5 }) },
+      config: { mode: 'report', exclude: [] },
+      now: NOW,
+    });
+    assert.match(lines[0], /^would file web-pr-unit sev1/);
+    assert.deepEqual(
+      calls.filter((c) => c.method !== 'GET'),
+      [],
+    );
+  });
+  it('off logs and reads nothing; file is refused until step B2', async () => {
+    const calls = [];
+    const gh = fake(calls);
+    assert.deepEqual(
+      (await reportFailure({ gh, repo: REPO, event: { workflow_run: run() }, config: { mode: 'off', exclude: [] } }))
+        .lines,
+      ['ci-red is off'],
+    );
+    assert.equal(calls.length, 0);
+    await assert.rejects(
+      reportFailure({ gh, repo: REPO, event: { workflow_run: run() }, config: { mode: 'file', exclude: [] } }),
+      /step B2/,
+    );
+  });
+  const withEnv = async (vars, fn) => {
+    const keys = ['GITHUB_TOKEN', 'GITHUB_REPOSITORY', 'GITHUB_EVENT_PATH'];
+    const keep = Object.fromEntries(keys.map((k) => [k, process.env[k]]));
+    for (const k of keys) delete process.env[k];
+    Object.assign(process.env, vars);
+    try {
+      return await fn();
+    } finally {
+      for (const k of keys) {
+        if (keep[k] === undefined) delete process.env[k];
+        else process.env[k] = keep[k];
+      }
+    }
+  };
+  it('the CLI reads the event file and prints what it would do', async () => {
+    const root = rootWith({});
+    const event = join(root, 'event.json');
+    writeFileSync(event, JSON.stringify({ workflow_run: run({ event: 'pull_request' }) }));
+    const env = { GITHUB_TOKEN: 't', GITHUB_REPOSITORY: REPO, GITHUB_EVENT_PATH: event };
+    const r = await withEnv(env, () => main(['report-failure'], { root, hunter: fake() }));
+    assert.deepEqual([r.code, r.text], [0, 'report-failure: skip: pull-request']);
+  });
+  it('the CLI needs its environment', async () => {
+    const r = await withEnv({}, () => main(['report-failure'], { root: rootWith({}) }));
+    assert.equal(r.code, 2);
+    assert.match(r.summary, /report-failure needs/);
+  });
+});
