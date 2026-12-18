@@ -216,7 +216,9 @@ export function plan({
         ops.push({ op: 'noop', issue: found.number, fp, why: 'run-counted' });
         continue;
       }
-      const again = signature && (found.body ?? '').includes(`<!-- signature: ${signature} -->`);
+      // Only a runner-infrastructure signature asks for a resilience PR: a real failing step is fixed, never retried.
+      const again =
+        signature && TRANSIENT.has(signature) && (found.body ?? '').includes(`<!-- signature: ${signature} -->`);
       ops.push({
         op: 'update',
         issue: found.number,
