@@ -3,7 +3,9 @@
 // `file` arrives in step B2. Reads run metadata only: never a commit message, PR title, branch name or log text
 // (workspace non-negotiable 2). Counts, IDs, job and step names and run links.
 import { createHash } from 'node:crypto';
-import { readJson } from './gate.mjs';
+import { existsSync } from 'node:fs';
+import { join } from 'node:path';
+import { GATES_FILE, readJson } from './gate.mjs';
 
 export const GATE = 'ci-red';
 export const CI_MODES = ['off', 'report', 'file'];
@@ -47,7 +49,8 @@ export function fingerprint({ repo, workflow, job, pr }) {
 
 /** The mode and exclude list from `quality/gates.json`. A repo with no `ci-red` entry is in report. */
 export function readConfig(root) {
-  const gates = readJson(root, 'quality/gates.json');
+  if (!existsSync(join(root, GATES_FILE))) return { mode: 'report', exclude: [] };
+  const gates = readJson(root, GATES_FILE);
   const entry = gates?.[GATE];
   if (entry === undefined) return { mode: 'report', exclude: [] };
   if (!CI_MODES.includes(entry.mode)) throw new Error(`gate "${GATE}" mode must be one of ${CI_MODES.join(', ')}`);
@@ -57,11 +60,13 @@ export function readConfig(root) {
   return { mode: entry.mode, exclude };
 }
 
+const isPr = (run) => run.event === 'pull_request' || run.event === 'pull_request_target';
+
 /** Whether a finished run is reported, and why not. `green` is a success, which only closes issues. */
 export function triage(run, exclude = []) {
   if (run.name.startsWith(REPORTER_NAME)) return { skip: 'loop' };
   if (exclude.includes(run.name)) return { skip: 'exclude-list' };
-  const pr = run.event === 'pull_request' || run.event === 'pull_request_target';
+  const pr = isPr(run);
   const bot = run.actor?.login === DEPENDABOT;
   if (pr && !bot) return { skip: 'pull-request' };
   if (run.conclusion === 'success') return { green: true };
@@ -124,12 +129,12 @@ export function plan({
   issues = [],
   shaRuns = [],
   prStates = {},
-  exclude,
+  exclude = [],
   now,
 }) {
   const verdict = triage(run, exclude);
   const ops = [];
-  const pr = run.event === 'pull_request' ? run.pull_requests?.[0]?.number : undefined;
+  const pr = isPr(run) ? run.pull_requests?.[0]?.number : undefined;
   const label = run.event === 'schedule' ? NIGHTLY : LABEL;
   const open = (fp) => issues.find((i) => i.state === 'open' && !i.pull_request && (i.body ?? '').includes(marker(fp)));
   const closed = (fp) =>
@@ -155,8 +160,11 @@ export function plan({
     const flaky = run.run_attempt > 1;
     const flakyFps = new Set(prior.filter((j) => FAILED.has(j.conclusion)).map((j) => fpOf(j.name)));
     // A skipped job (a path decision) is not green.
+    const done = new Set();
     for (const job of jobs.filter((j) => j.conclusion === 'success')) {
       const fp = fpOf(job.name);
+      if (done.has(fp)) continue; // matrix legs of one job count once
+      done.add(fp);
       const found = open(fp);
       if (!found) continue;
       if (flaky && flakyFps.has(fp)) ops.push({ op: 'flaky', issue: found.number, fp });

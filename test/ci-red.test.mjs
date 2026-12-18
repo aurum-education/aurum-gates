@@ -158,6 +158,11 @@ describe('plan: close, reopen, flaky', () => {
       { op: 'skip', why: 'green-no-issue' },
     ]);
   });
+  it('matrix legs of one job close once and count one green night', () => {
+    const legs = [job('unit (1/3)', 'success'), job('unit (2/3)', 'success'), job('unit (3/3)', 'success')];
+    assert.equal(ops({ run: green(), jobs: legs, issues: [issue(FP)] }).length, 1);
+    assert.equal(ops({ run: green({ event: 'schedule' }), jobs: legs, issues: [issue(FP)] }).length, 1);
+  });
   it('a schedule run counts a green night instead of closing', () => {
     assert.equal(
       ops({ run: green({ event: 'schedule' }), jobs: [job('unit', 'success')], issues: [issue(FP)] })[0].op,
@@ -247,6 +252,16 @@ describe('readConfig and reportFailure', () => {
       mode: 'report',
       exclude: ['nightly'],
     });
+  });
+  it('a repo with no gates file is in report', () => {
+    assert.deepEqual(readConfig(mkdtempSync(join(tmpdir(), 'cired-'))), { mode: 'report', exclude: [] });
+  });
+  it('a dependabot pull_request_target run keeps its PR number', () => {
+    const r = ops({
+      run: run({ event: 'pull_request_target', actor: { login: 'dependabot[bot]' }, pull_requests: [{ number: 12 }] }),
+      exclude: undefined,
+    });
+    assert.equal(r[0].fp, 'web-pr-unit-pr12');
   });
   it('refuses an unknown mode and a bad exclude list', () => {
     assert.throws(() => readConfig(rootWith({ 'ci-red': { mode: 'enforce' } })), /mode must be one of/);
