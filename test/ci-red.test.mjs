@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, it } from 'node:test';
 import { main } from '../src/cli.mjs';
-import { fingerprint, plan, readConfig, reportFailure, severity, triage } from '../src/ci-red.mjs';
+import { applyOps, fingerprint, plan, readConfig, reportFailure, severity, triage } from '../src/ci-red.mjs';
 
 const NOW = new Date('2026-12-18T10:00:00Z');
 const REPO = 'o/web';
@@ -297,19 +297,20 @@ describe('readConfig and reportFailure', () => {
       [],
     );
   });
-  it('off logs and reads nothing; file is refused until step B2', async () => {
+  it('off logs and reads nothing', async () => {
     const calls = [];
-    const gh = fake(calls);
     assert.deepEqual(
-      (await reportFailure({ gh, repo: REPO, event: { workflow_run: run() }, config: { mode: 'off', exclude: [] } }))
-        .lines,
+      (
+        await reportFailure({
+          gh: fake(calls),
+          repo: REPO,
+          event: { workflow_run: run() },
+          config: { mode: 'off', exclude: [] },
+        })
+      ).lines,
       ['ci-red is off'],
     );
     assert.equal(calls.length, 0);
-    await assert.rejects(
-      reportFailure({ gh, repo: REPO, event: { workflow_run: run() }, config: { mode: 'file', exclude: [] } }),
-      /step B2/,
-    );
   });
   const withEnv = async (vars, fn) => {
     const keys = ['GITHUB_TOKEN', 'GITHUB_REPOSITORY', 'GITHUB_EVENT_PATH'];
@@ -350,5 +351,228 @@ describe('report-failure workflow permissions', () => {
     const want = ['actions:read', 'checks:read', 'contents:read', 'issues:write'];
     assert.deepEqual(perms('.github/workflows/report-failure.yml', '      '), want);
     assert.deepEqual(perms('templates/report-failure-caller.yml', '      '), want);
+  });
+});
+
+describe('file mode: file, dedupe, close on green', () => {
+  // A small GitHub: issues live in memory, so the three runs of the plan's acceptance test play out in order.
+  const github = () => {
+    const issues = [];
+    const calls = [];
+    let jobs = [job('unit')];
+    let onPost;
+    const gh = async (path, { method = 'GET', body } = {}) => {
+      const p = path.split('?')[0];
+      calls.push(`${method} ${p}`);
+      const one = /\/issues\/(\d+)(\/labels(?:\/(.+))?)?$/.exec(p);
+      if (method === 'GET' && p.endsWith('/issues')) {
+        const want = /state=(\w+)/.exec(path)[1];
+        return issues.filter((i) => i.state === want).map((i) => ({ ...i }));
+      }
+      if (method === 'POST' && p.endsWith('/issues')) {
+        onPost?.();
+        issues.push({
+          number: issues.length + 1,
+          state: 'open',
+          created_at: NOW.toISOString(),
+          ...body,
+          labels: body.labels.map((name) => ({ name })),
+        });
+        return { number: issues.length };
+      }
+      if (one && method === 'PATCH') return Object.assign(issues[one[1] - 1], body);
+      if (one && method === 'POST') issues[one[1] - 1].labels.push(...body.labels.map((name) => ({ name })));
+      if (one && method === 'DELETE')
+        issues[one[1] - 1].labels = issues[one[1] - 1].labels.filter((l) => l.name !== one[3]);
+      if (p.includes('/jobs')) return { jobs };
+      if (p.includes('/workflows/')) return { workflow_runs: [] };
+      if (p.includes('/actions/runs')) return { workflow_runs: [] };
+      return {};
+    };
+    return { gh, issues, calls, setJobs: (j) => (jobs = j), beforePost: (f) => (onPost = f) };
+  };
+  const report = (g, extra, at = NOW) =>
+    reportFailure({
+      gh: g.gh,
+      repo: REPO,
+      event: { workflow_run: run({ workflow_id: 5, ...extra }) },
+      config: { mode: 'file', exclude: [] },
+      now: at,
+    });
+
+  it('files one issue on a failure, a repeat of the same run dedupes, a later red updates it, green closes it', async () => {
+    const g = github();
+    assert.match((await report(g)).lines[0], /^filed #1 web-pr-unit sev3/);
+    assert.equal(g.issues.length, 1);
+    assert.equal(g.issues[0].title, 'CI red: pr / unit');
+    assert.deepEqual(
+      g.issues[0].labels.map((l) => l.name),
+      ['ci-red', 'sev3'],
+    );
+    assert.match(g.issues[0].body, /^<!-- ci-red: web-pr-unit -->\n/);
+    assert.match(g.issues[0].body, /Red runs: 1\n/);
+
+    assert.deepEqual((await report(g)).lines, ['#1 already counts this run']);
+    assert.equal(g.issues.length, 1);
+
+    const again = await report(g, { id: 101, html_url: 'https://x/runs/101', created_at: '2026-12-18T09:30:00Z' });
+    assert.match(again.lines[0], /^updated #1 web-pr-unit \(2 red runs\)/);
+    assert.equal(g.issues.length, 1);
+    assert.match(g.issues[0].body, /Red runs: 2\n/);
+    assert.match(g.issues[0].body, /Red since: 2026-12-18T09:00:00Z/);
+
+    g.setJobs([job('unit', 'success')]);
+    const green = await report(g, { id: 102, conclusion: 'success', html_url: 'https://x/runs/102' });
+    assert.deepEqual(green.lines, ['closed #1 (green)']);
+    assert.equal(g.issues[0].state, 'closed');
+    assert.equal(g.issues[0].state_reason, 'completed');
+  });
+  it('a red run after a close inside 7 days reopens the issue and drops fix-queued', async () => {
+    const g = github();
+    await report(g);
+    g.issues[0].labels.push({ name: 'fix-queued' });
+    g.issues[0].state = 'closed';
+    g.issues[0].closed_at = '2026-12-17T10:00:00Z';
+    const r = await report(g, { id: 103, html_url: 'https://x/runs/103' });
+    assert.match(r.lines[0], /^reopened #1 web-pr-unit \(2 red runs\)/);
+    assert.equal(g.issues.length, 1);
+    assert.equal(g.issues[0].state, 'open');
+    assert.ok(!g.issues[0].labels.some((l) => l.name === 'fix-queued'));
+  });
+  it('an update keeps the status line a thread wrote and moves the severity label', async () => {
+    const g = github();
+    await report(g);
+    g.issues[0].body = g.issues[0].body.replace(/Status: .*/, 'Status: thread cmsg_1 is fixing it');
+    // The next red run is also over 48 hours since the first one, so sev2 replaces sev3.
+    const r = await report(g, { id: 104, html_url: 'https://x/runs/104' }, new Date('2026-12-21T10:00:00Z'));
+    assert.match(r.lines[0], /^updated #1/);
+    assert.match(g.issues[0].body, /Status: thread cmsg_1 is fixing it/);
+    assert.deepEqual(
+      g.issues[0].labels.map((l) => l.name),
+      ['ci-red', 'sev2'],
+    );
+  });
+  it('reports only main: a red or green push on another branch files and closes nothing', async () => {
+    const g = github();
+    assert.deepEqual((await report(g, { head_branch: 'feature/x' })).lines, ['skip: not-main']);
+    assert.equal(g.issues.length, 0);
+    await report(g);
+    g.setJobs([job('unit', 'success')]);
+    const r = await report(g, { head_branch: 'feature/x', conclusion: 'success', id: 400 });
+    assert.deepEqual(r.lines, ['skip: not-main']);
+    assert.equal(g.issues[0].state, 'open');
+  });
+  it('finds an open issue however old it is, and one issue only', async () => {
+    const g = github();
+    await report(g);
+    g.issues[0].updated_at = '2026-11-01T00:00:00Z';
+    const r = await report(g, { id: 401, html_url: 'https://x/runs/401' });
+    assert.match(r.lines[0], /^updated #1 /);
+    assert.equal(g.issues.length, 1);
+  });
+  it('keeps the signature on file and update, and the second time asks for a resilience PR', async () => {
+    const g = github();
+    g.setJobs([job('unit', 'failure', 'Set up job')]);
+    await report(g);
+    assert.match(g.issues[0].body, /<!-- signature: Set up job:failure -->/);
+    await report(g, { id: 402, html_url: 'https://x/runs/402' });
+    assert.match(g.issues[0].body, /<!-- signature: Set up job:failure -->/);
+    assert.match(g.issues[0].body, /Resilience: same transient signature twice/);
+  });
+  it('two runs red at once leave one open issue: the later one closes as a duplicate', async () => {
+    const g = github();
+    g.beforePost(() => {
+      g.beforePost(undefined);
+      g.issues.push({
+        number: 1,
+        state: 'open',
+        created_at: NOW.toISOString(),
+        labels: [{ name: 'ci-red' }],
+        body: '<!-- ci-red: web-pr-unit -->\nRed since: x',
+      });
+    });
+    const r = await report(g);
+    assert.deepEqual(r.lines, ['closed #2 web-pr-unit as a duplicate of #1']);
+    assert.deepEqual(
+      g.issues.map((i) => i.state),
+      ['open', 'closed'],
+    );
+    assert.equal(g.issues[1].state_reason, 'not_planned');
+  });
+  it('a reopen keeps the status line a thread wrote', async () => {
+    const g = github();
+    await report(g);
+    g.issues[0].body = g.issues[0].body.replace(/Status: .*/, 'Status: waiting on a vendor');
+    g.issues[0].state = 'closed';
+    g.issues[0].closed_at = '2026-12-17T10:00:00Z';
+    await report(g, { id: 403, html_url: 'https://x/runs/403' });
+    assert.match(g.issues[0].body, /Status: waiting on a vendor/);
+  });
+  it('a schedule run files nightly and closes after three green runs', async () => {
+    const g = github();
+    await report(g, { event: 'schedule' });
+    assert.deepEqual(
+      g.issues[0].labels.map((l) => l.name),
+      ['nightly', 'sev3'],
+    );
+    g.setJobs([job('unit', 'success')]);
+    const lines = [];
+    for (const n of [1, 2, 3])
+      lines.push(
+        ...(
+          await report(g, {
+            event: 'schedule',
+            conclusion: 'success',
+            id: 200 + n,
+            html_url: `https://x/runs/${200 + n}`,
+          })
+        ).lines,
+      );
+    assert.deepEqual(lines, ['#1 green run 1', '#1 green run 2', 'closed #1 after 3 green runs']);
+    assert.equal(g.issues[0].state, 'closed');
+  });
+  it('a closed or merged dependabot PR closes its issue as not planned', async () => {
+    const g = github();
+    await report(g, { event: 'pull_request', actor: { login: 'dependabot[bot]' }, pull_requests: [{ number: 9 }] });
+    assert.equal(g.issues[0].body.split('\n')[0], '<!-- ci-red: web-pr-unit-pr9 -->');
+    const origGet = g.gh;
+    const r = await reportFailure({
+      gh: (p, o) => (p.includes('/pulls/9') ? { state: 'closed' } : origGet(p, o)),
+      repo: REPO,
+      event: { workflow_run: run({ id: 300, path: '.github/workflows/other.yml', conclusion: 'success' }) },
+      config: { mode: 'file', exclude: [] },
+      now: NOW,
+    });
+    assert.deepEqual(r.lines, ['closed #1 (pr9-closed)']);
+    assert.equal(g.issues[0].state_reason, 'not_planned');
+  });
+  it('over five fingerprints in an hour files one mass failure, not one issue each', async () => {
+    const g = github();
+    g.setJobs(['a', 'b', 'c', 'd', 'e', 'f'].map((n) => job(n)));
+    const r = await report(g);
+    assert.equal(g.issues.length, 1);
+    assert.equal(g.issues[0].title, 'CI red: mass failure');
+    assert.match(r.lines[0], /^filed mass failure #1/);
+    assert.match(g.issues[0].body, /- web-pr-f/);
+  });
+  it('files one parent per head sha when two workflows fail on a push', async () => {
+    const lines = await applyOps({
+      gh: async (path, { method } = {}) => (method === 'POST' ? { number: 4 } : {}),
+      repo: REPO,
+      ops: [{ op: 'parent', fp: 'sha-abcdef1', sha: 'abcdef1234567', workflows: ['pr', 'release'], sev: 'sev1' }],
+      now: NOW,
+    });
+    assert.deepEqual(lines, ['filed parent #4 sha-abcdef1 sev1']);
+  });
+  it('makes no rerun: the caller holds no actions: write', async () => {
+    const calls = [];
+    const lines = await applyOps({
+      gh: async (path, o = {}) => calls.push(`${o.method ?? 'GET'} ${path}`),
+      repo: REPO,
+      ops: [{ op: 'rerun', run: 100, signature: 'Set up job:failure' }],
+      now: NOW,
+    });
+    assert.match(lines[0], /not made/);
+    assert.deepEqual(calls, []);
   });
 });

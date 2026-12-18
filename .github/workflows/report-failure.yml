@@ -3,7 +3,7 @@ run-name: CI · Report failure · ${{ github.event.workflow_run.name }}
 
 # PLAN-self-healing-ci, step A. Reusable: a repo's thin caller (templates/report-failure-caller.yml) runs it on
 # `workflow_run: completed`. In gate mode `report` (quality/gates.json, gate `ci-red`) it logs what it would file and
-# writes nothing; filing arrives in step B2. It reads run metadata through the Actions API and never a log, so test
+# writes nothing; in `file` it files, edits and closes the issues. It reads run metadata through the Actions API and never a log, so test
 # output with item text or names stays out (workspace non-negotiable 2). Hosted slim runner: it needs no Docker and
 # must stay off the CI pool (the aurum-site runner test).
 on:
@@ -25,7 +25,7 @@ jobs:
     permissions:
       actions: read # the run's jobs, its previous attempt and run history
       checks: read # the annotation count of each failed job (check-runs API)
-      issues: write # step B2 files issues; report mode only reads them
+      issues: write # mode `file` files, edits and closes issues; report mode only reads them
       contents: read # quality/gates.json of the repo
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
