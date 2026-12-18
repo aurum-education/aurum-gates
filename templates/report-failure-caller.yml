@@ -11,10 +11,11 @@ on:
 permissions: {}
 jobs:
   report:
-    uses: aurum-education/aurum-gates/.github/workflows/report-failure.yml@v1.19.1
+    uses: aurum-education/aurum-gates/.github/workflows/report-failure.yml@v1.19.2
     with:
-      tag: v1.19.1
+      tag: v1.19.2
     permissions:
       actions: read
+      checks: read
       issues: write
       contents: read
