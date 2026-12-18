@@ -1,6 +1,6 @@
 // PLAN-self-healing-ci step A: what one finished run asks for. Each rule has a case that reports and a case that does not.
 import assert from 'node:assert/strict';
-import { mkdtempSync, mkdirSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, it } from 'node:test';
@@ -337,5 +337,18 @@ describe('readConfig and reportFailure', () => {
     const r = await withEnv({}, () => main(['report-failure'], { root: rootWith({}) }));
     assert.equal(r.code, 2);
     assert.match(r.summary, /report-failure needs/);
+  });
+});
+
+describe('report-failure workflow permissions', () => {
+  // The annotation count reads a check run, which needs `checks: read`; a caller cannot grant a called workflow more than it holds (1.19.2).
+  const perms = (file, indent) =>
+    [...readFileSync(file, 'utf8').matchAll(new RegExp(`^${indent}(\\w+(?:-\\w+)*): (read|write)`, 'gm'))]
+      .map((m) => `${m[1]}:${m[2]}`)
+      .sort();
+  it('the caller template grants what the reusable workflow job asks for', () => {
+    const want = ['actions:read', 'checks:read', 'contents:read', 'issues:write'];
+    assert.deepEqual(perms('.github/workflows/report-failure.yml', '      '), want);
+    assert.deepEqual(perms('templates/report-failure-caller.yml', '      '), want);
   });
 });

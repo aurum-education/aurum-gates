@@ -24,6 +24,7 @@ jobs:
     timeout-minutes: 10
     permissions:
       actions: read # the run's jobs, its previous attempt and run history
+      checks: read # the annotation count of each failed job (check-runs API)
       issues: write # step B2 files issues; report mode only reads them
       contents: read # quality/gates.json of the repo
     steps:
