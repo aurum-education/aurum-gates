@@ -1,6 +1,6 @@
-// `aurum-gates report-failure` (PLAN-self-healing-ci, step A): turns one finished workflow run into the issue actions the
-// plan describes. In mode `report` it only returns them, so the caller logs "would file …" and nothing is written;
-// `file` arrives in step B2. Reads run metadata only: never a commit message, PR title, branch name or log text
+// `aurum-gates report-failure` (PLAN-self-healing-ci, steps A and B2): turns one finished workflow run into the issue
+// actions the plan describes. In mode `report` it only returns them, so the caller logs "would file …" and nothing is
+// written; in mode `file` it applies them (`applyOps`). Reads run metadata only: never a commit message, PR title, branch name or log text
 // (workspace non-negotiable 2). Counts, IDs, job and step names and run links.
 import { createHash } from 'node:crypto';
 import { existsSync } from 'node:fs';
@@ -172,7 +172,7 @@ export function plan({
       if (flaky && flakyFps.has(fp)) ops.push({ op: 'flaky', issue: found.number, fp });
       ops.push(
         run.event === 'schedule'
-          ? { op: 'green', issue: found.number, fp }
+          ? { op: 'green', issue: found.number, fp, run: run.html_url }
           : { op: 'close', issue: found.number, why: 'green' },
       );
     }
@@ -193,6 +193,7 @@ export function plan({
     const sha = run.head_sha;
     const common = {
       fp,
+      workflow: base(run.path),
       label,
       job: jobKey(job.name),
       steps,
@@ -218,6 +219,8 @@ export function plan({
         issue: found.number,
         ...common,
         sev,
+        has: labelsOf(found),
+        status: field(found.body, 'Status'),
         runs: Number(field(found.body, 'Red runs') ?? 0) + 1,
         since: redSince,
         ...(again ? { resilience: signature } : {}),
@@ -229,6 +232,7 @@ export function plan({
         issue: prev.number,
         ...common,
         sev,
+        has: labelsOf(prev),
         runs: Number(field(prev.body, 'Red runs') ?? 0) + 1,
         since: field(prev.body, 'Red since') ?? run.created_at,
         dropLabel: 'fix-queued',
@@ -299,11 +303,169 @@ export const describe = (o) => {
   }
 };
 
+export const FLAKY = 'flaky';
+export const STATUS_OPEN = 'red, not yet fixed';
+const GREEN_TO_CLOSE = 3; // a schedule's issue closes after three green runs in a row, like `nightly-issue`
+const SEVS = ['sev1', 'sev2', 'sev3'];
+const titleOf = (o) => `CI red: ${o.workflow} / ${o.job}`.slice(0, 120);
+const issueBody = (o, extra) =>
+  bodyOf({
+    fp: o.fp,
+    since: o.since,
+    last: o.last,
+    runs: o.runs,
+    run: o.run,
+    sha: o.sha,
+    job: o.job,
+    steps: o.steps,
+    annotations: o.annotations,
+    status: o.status ?? STATUS_OPEN,
+    signature: o.signature,
+    extra,
+  });
+
+/** Moves the severity label: adds the new one and removes the other severities the issue carries. */
+async function setSev(gh, repo, o) {
+  const has = o.has ?? [];
+  if (!has.includes(o.sev))
+    await gh(`/repos/${repo}/issues/${o.issue}/labels`, { method: 'POST', body: { labels: [o.sev] } });
+  for (const old of SEVS.filter((l) => l !== o.sev && has.includes(l)))
+    await gh(`/repos/${repo}/issues/${o.issue}/labels/${old}`, { method: 'DELETE' });
+}
+
+/**
+ * Writes what `plan` asked for (mode `file`) and returns one log line per op. `issues` is what the plan read, for the
+ * body of an issue it edits. The one rerun is not made here: it needs `actions: write`, which the caller does not hold.
+ */
+export async function applyOps({ gh, repo, ops, issues = [], now }) {
+  const stamp = now.toISOString();
+  const lines = [];
+  const bodyOfIssue = (n) => issues.find((i) => i.number === n)?.body ?? '';
+  for (const o of ops) {
+    switch (o.op) {
+      case 'file': {
+        const made = await gh(`/repos/${repo}/issues`, {
+          method: 'POST',
+          body: { title: titleOf(o), body: issueBody({ ...o, last: stamp }), labels: [o.label, o.sev] },
+        });
+        lines.push(`filed #${made.number} ${o.fp} ${o.sev}`);
+        break;
+      }
+      case 'update': {
+        const extra = o.resilience
+          ? [
+              `Resilience: same transient signature twice (${o.resilience}); open a PR with a bounded retry that fails loudly`,
+            ]
+          : [];
+        await gh(`/repos/${repo}/issues/${o.issue}`, {
+          method: 'PATCH',
+          body: { body: issueBody({ ...o, last: stamp }, extra) },
+        });
+        await setSev(gh, repo, o);
+        lines.push(`updated #${o.issue} ${o.fp} (${o.runs} red runs)`);
+        break;
+      }
+      case 'reopen': {
+        await gh(`/repos/${repo}/issues/${o.issue}`, {
+          method: 'PATCH',
+          body: { state: 'open', body: issueBody({ ...o, last: stamp }) },
+        });
+        await setSev(gh, repo, o);
+        // The reopened issue is a new case for the intake: its old lock goes.
+        if ((o.has ?? []).includes(o.dropLabel))
+          await gh(`/repos/${repo}/issues/${o.issue}/labels/${o.dropLabel}`, { method: 'DELETE' });
+        lines.push(`reopened #${o.issue} ${o.fp} (${o.runs} red runs)`);
+        break;
+      }
+      case 'close':
+        await gh(`/repos/${repo}/issues/${o.issue}`, {
+          method: 'PATCH',
+          body: { state: 'closed', state_reason: o.why === 'green' ? 'completed' : 'not_planned' },
+        });
+        lines.push(`closed #${o.issue} (${o.why})`);
+        break;
+      case 'green': {
+        const text = bodyOfIssue(o.issue);
+        if (field(text, 'Last green run') === o.run) {
+          lines.push(`#${o.issue} already counts this green run`);
+          break;
+        }
+        const nights = Number(field(text, 'Green nights') ?? 0) + 1;
+        const body = `${text.replace(/^(Green nights|Last green run): .*\n?/gm, '').trimEnd()}\nGreen nights: ${nights}\nLast green run: ${o.run}`;
+        const done = nights >= GREEN_TO_CLOSE;
+        await gh(`/repos/${repo}/issues/${o.issue}`, {
+          method: 'PATCH',
+          body: done ? { body, state: 'closed', state_reason: 'completed' } : { body },
+        });
+        lines.push(done ? `closed #${o.issue} after ${nights} green runs` : `#${o.issue} green run ${nights}`);
+        break;
+      }
+      case 'flaky':
+        await gh(`/repos/${repo}/issues/${o.issue}/labels`, { method: 'POST', body: { labels: [FLAKY] } });
+        lines.push(`labelled #${o.issue} ${FLAKY}`);
+        break;
+      case 'mass': {
+        const listed = o.fps.map((f) => `- ${f}`).join('\n');
+        if (o.issue) {
+          const text = bodyOfIssue(o.issue).trimEnd();
+          await gh(`/repos/${repo}/issues/${o.issue}`, { method: 'PATCH', body: { body: `${text}\n${listed}` } });
+          lines.push(`added ${o.fps.length} to mass failure #${o.issue}`);
+        } else {
+          const made = await gh(`/repos/${repo}/issues`, {
+            method: 'POST',
+            body: {
+              title: 'CI red: mass failure',
+              body: [
+                marker('mass'),
+                `Opened: ${stamp}`,
+                'Failing fingerprints, not filed one by one (a registry or GitHub outage?):',
+                listed,
+              ].join('\n'),
+              labels: [LABEL, 'sev2'],
+            },
+          });
+          lines.push(`filed mass failure #${made.number}`);
+        }
+        break;
+      }
+      case 'parent': {
+        const body = [
+          marker(o.fp),
+          `Head sha: ${o.sha}`,
+          'Workflows red on this sha:',
+          ...o.workflows.map((w) => `- ${w}`),
+          `Status: ${STATUS_OPEN}`,
+        ].join('\n');
+        const found = issues.find(
+          (i) => i.state === 'open' && !i.pull_request && (i.body ?? '').includes(marker(o.fp)),
+        );
+        if (found) {
+          await gh(`/repos/${repo}/issues/${found.number}`, { method: 'PATCH', body: { body } });
+          await setSev(gh, repo, { issue: found.number, sev: o.sev, has: labelsOf(found) });
+          lines.push(`updated parent #${found.number} ${o.fp}`);
+        } else {
+          const made = await gh(`/repos/${repo}/issues`, {
+            method: 'POST',
+            body: { title: `CI red: head ${o.sha.slice(0, 7)}`, body, labels: [LABEL, o.sev] },
+          });
+          lines.push(`filed parent #${made.number} ${o.fp} ${o.sev}`);
+        }
+        break;
+      }
+      case 'rerun':
+        lines.push(`rerun of run ${o.run} not made (${o.signature}): the caller holds no actions: write`);
+        break;
+      default:
+        lines.push(describe(o));
+    }
+  }
+  return lines;
+}
+
 /** Reads what the plan needs and returns `{ mode, lines }`. `gh(path, { method, body })` is the GitHub API. */
 export async function reportFailure({ gh, repo, event, config, now = new Date() }) {
   const run = event.workflow_run;
   if (!run) throw new Error('the event is not a workflow_run');
-  if (config.mode === 'file') throw new Error('mode "file" arrives in step B2; use "report"');
   if (config.mode === 'off') return { lines: ['ci-red is off'] };
   const verdict = triage(run, config.exclude);
   const since = new Date(now - REOPEN_WINDOW_MS).toISOString();
@@ -343,5 +505,6 @@ export async function reportFailure({ gh, repo, event, config, now = new Date() 
       ).map((r) => base(r.path));
   }
   const ops = plan({ repo, run, jobs, prior, history, issues, shaRuns, prStates, exclude: config.exclude, now });
+  if (config.mode === 'file') return { lines: await applyOps({ gh, repo, ops, issues, now }), ops };
   return { lines: ops.map(describe), ops };
 }
