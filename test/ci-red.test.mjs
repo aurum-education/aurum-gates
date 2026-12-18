@@ -52,12 +52,17 @@ describe('triage: which runs are reported', () => {
   });
   it('excludes the reporter itself (loop) and a workflow on the exclude list (double filing)', () => {
     assert.equal(triage(run({ name: 'CI · Report failure caller' })).skip, 'loop');
-    assert.equal(triage(run({ name: 'nightly' }), ['nightly']).skip, 'exclude-list');
-    assert.deepEqual(triage(run({ name: 'nightly' }), ['other']), { green: false });
+    assert.equal(triage(run({ path: '.github/workflows/nightly.yml' }), ['nightly']).skip, 'exclude-list');
+    assert.deepEqual(triage(run({ path: '.github/workflows/nightly.yml' }), ['other']), { green: false });
   });
 });
 
 describe('fingerprint', () => {
+  it('is told by the workflow file, not the run-name that carries the sha', () => {
+    const r = ops({ run: run({ name: 'Dev · Smoke · abcdef1234567', path: '.github/workflows/smoke.yml' }) });
+    assert.equal(r[0].fp, 'web-smoke-unit');
+    assert.equal(triage(run({ name: 'x', path: '.github/workflows/report-failure.yml' })).skip, 'loop');
+  });
   it('strips the matrix suffix and slugs the names', () => {
     assert.equal(fingerprint({ repo: REPO, workflow: 'PR · Checks', job: 'unit (shard 2/4)' }), 'web-pr-checks-unit');
   });

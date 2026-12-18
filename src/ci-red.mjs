@@ -56,16 +56,18 @@ export function readConfig(root) {
   if (!CI_MODES.includes(entry.mode)) throw new Error(`gate "${GATE}" mode must be one of ${CI_MODES.join(', ')}`);
   const exclude = entry.exclude ?? [];
   if (!Array.isArray(exclude) || exclude.some((n) => typeof n !== 'string'))
-    throw new Error(`gate "${GATE}" exclude must be a list of workflow names`);
+    throw new Error(`gate "${GATE}" exclude must be a list of workflow file names`);
   return { mode: entry.mode, exclude };
 }
 
+// `name` of a run is its run-name (it carries the sha), so a workflow is told by its file: `nightly.yml` is `nightly`.
+const isReporter = (path, name) => base(path).startsWith('report-failure') || name.startsWith(REPORTER_NAME);
 const isPr = (run) => run.event === 'pull_request' || run.event === 'pull_request_target';
 
 /** Whether a finished run is reported, and why not. `green` is a success, which only closes issues. */
 export function triage(run, exclude = []) {
-  if (run.name.startsWith(REPORTER_NAME)) return { skip: 'loop' };
-  if (exclude.includes(run.name)) return { skip: 'exclude-list' };
+  if (isReporter(run.path, run.name)) return { skip: 'loop' };
+  if (exclude.includes(base(run.path))) return { skip: 'exclude-list' };
   const pr = isPr(run);
   const bot = run.actor?.login === DEPENDABOT;
   if (pr && !bot) return { skip: 'pull-request' };
@@ -145,7 +147,7 @@ export function plan({
         (i.body ?? '').includes(marker(fp)) &&
         now - new Date(i.closed_at) <= REOPEN_WINDOW_MS,
     );
-  const fpOf = (job) => fingerprint({ repo, workflow: run.name, job, pr });
+  const fpOf = (job) => fingerprint({ repo, workflow: base(run.path), job, pr });
 
   // A dependabot issue closes when its PR is closed or merged, whatever this run was.
   for (const [n, state] of Object.entries(prStates)) {
@@ -248,8 +250,8 @@ export function plan({
   ops.push(...adds.slice(0, room), ...adds.slice(room).map((a) => ({ op: 'capped', fp: a.fp })));
 
   // One parent per head sha when several workflows fail on it (pushes only: a schedule's sha is just main's head).
-  const names = [...new Set([...shaRuns, run.name])].filter(
-    (n) => !n.startsWith(REPORTER_NAME) && !exclude.includes(n),
+  const names = [...new Set([...shaRuns, base(run.path)])].filter(
+    (n) => !n.startsWith('report-failure') && !exclude.includes(n),
   );
   if (run.event === 'push' && names.length > 1)
     ops.push({
@@ -338,7 +340,7 @@ export async function reportFailure({ gh, repo, event, config, now = new Date() 
       shaRuns = (
         (await gh(`/repos/${repo}/actions/runs?head_sha=${run.head_sha}&status=failure&per_page=100`)).workflow_runs ??
         []
-      ).map((r) => r.name);
+      ).map((r) => base(r.path));
   }
   const ops = plan({ repo, run, jobs, prior, history, issues, shaRuns, prStates, exclude: config.exclude, now });
   return { lines: ops.map(describe), ops };
