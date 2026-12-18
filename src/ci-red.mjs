@@ -71,6 +71,8 @@ export function triage(run, exclude = []) {
   const pr = isPr(run);
   const bot = run.actor?.login === DEPENDABOT;
   if (pr && !bot) return { skip: 'pull-request' };
+  // Only main is reported: a failed or green run of a feature branch says nothing about the issue of main.
+  if (!pr && run.head_branch !== 'main') return { skip: 'not-main' };
   if (run.conclusion === 'success') return { green: true };
   if (FAILED.has(run.conclusion)) return { green: false };
   return { skip: `conclusion-${run.conclusion}` };
@@ -191,8 +193,10 @@ export function plan({
     const steps = failedSteps(job);
     const found = open(fp);
     const sha = run.head_sha;
+    const signature = steps.length ? `${steps[0]}:${job.conclusion}` : undefined;
     const common = {
       fp,
+      signature,
       workflow: base(run.path),
       label,
       job: jobKey(job.name),
@@ -206,7 +210,6 @@ export function plan({
       run.event === 'schedule'
         ? severity({ run, job: job.name, redSince, now })
         : severity({ run, job: job.name, prevConclusion: history.prev, redSince, now });
-    const signature = steps.length ? `${steps[0]}:${job.conclusion}` : undefined;
     const rerun = run.run_attempt === 1 && !NO_RERUN.test(base(run.path)) && signature && TRANSIENT.has(signature);
     if (found) {
       if (field(found.body, 'Last run') === run.html_url) {
@@ -233,6 +236,7 @@ export function plan({
         ...common,
         sev,
         has: labelsOf(prev),
+        status: field(prev.body, 'Status'),
         runs: Number(field(prev.body, 'Red runs') ?? 0) + 1,
         since: field(prev.body, 'Red since') ?? run.created_at,
         dropLabel: 'fix-queued',
@@ -333,6 +337,16 @@ async function setSev(gh, repo, o) {
     await gh(`/repos/${repo}/issues/${o.issue}/labels/${old}`, { method: 'DELETE' });
 }
 
+/** Every open issue of a label, all pages: an issue untouched for a week is still open. */
+async function listOpen(gh, repo, label) {
+  const all = [];
+  for (let page = 1; ; page += 1) {
+    const got = await gh(`/repos/${repo}/issues?labels=${label}&state=open&per_page=100&page=${page}`);
+    all.push(...got);
+    if (got.length < 100) return all;
+  }
+}
+
 /**
  * Writes what `plan` asked for (mode `file`) and returns one log line per op. `issues` is what the plan read, for the
  * body of an issue it edits. The one rerun is not made here: it needs `actions: write`, which the caller does not hold.
@@ -348,6 +362,17 @@ export async function applyOps({ gh, repo, ops, issues = [], now }) {
           method: 'POST',
           body: { title: titleOf(o), body: issueBody({ ...o, last: stamp }), labels: [o.label, o.sev] },
         });
+        // Two runs red at once both saw no issue: the lowest number of the marker stays, the other closes.
+        const same = (await listOpen(gh, repo, o.label)).filter((i) => (i.body ?? '').includes(marker(o.fp)));
+        const keep = Math.min(...same.map((i) => i.number), made.number);
+        if (keep !== made.number) {
+          await gh(`/repos/${repo}/issues/${made.number}`, {
+            method: 'PATCH',
+            body: { state: 'closed', state_reason: 'not_planned' },
+          });
+          lines.push(`closed #${made.number} ${o.fp} as a duplicate of #${keep}`);
+          break;
+        }
         lines.push(`filed #${made.number} ${o.fp} ${o.sev}`);
         break;
       }
@@ -470,8 +495,10 @@ export async function reportFailure({ gh, repo, event, config, now = new Date() 
   const verdict = triage(run, config.exclude);
   const since = new Date(now - REOPEN_WINDOW_MS).toISOString();
   const issues = [];
-  for (const l of [LABEL, NIGHTLY])
-    issues.push(...(await gh(`/repos/${repo}/issues?labels=${l}&state=all&since=${since}&per_page=100`)));
+  for (const l of [LABEL, NIGHTLY]) {
+    issues.push(...(await listOpen(gh, repo, l)));
+    issues.push(...(await gh(`/repos/${repo}/issues?labels=${l}&state=closed&since=${since}&per_page=100`)));
+  }
   const prStates = {};
   for (const i of issues.filter((x) => x.state === 'open')) {
     const n = /^<!-- ci-red: \S+-pr(\d+) -->/m.exec(i.body ?? '')?.[1];
