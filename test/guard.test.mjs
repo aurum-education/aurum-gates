@@ -105,6 +105,9 @@ describe('a mode that moves backwards', () => {
     ]);
     assert.deepEqual(found(mode('ratchet'), mode('report')), ['reuse mode: mode-backwards']);
     assert.deepEqual(found(mode('enforce'), mode('off')), ['reuse mode: mode-backwards']);
+    // ci-red's strictest mode is `file`: report to file is forward, file back to report is not.
+    assert.deepEqual(found(mode('report'), mode('file')), []);
+    assert.deepEqual(found(mode('file'), mode('report')), ['reuse mode: mode-backwards']);
     assert.deepEqual(found(mode('report'), { [GATES]: {} }), ['reuse mode: mode-backwards']);
     assert.deepEqual(found(mode('report'), {}), ['reuse mode: mode-backwards']);
   });

@@ -100,6 +100,9 @@ function carryRenames(was, renames) {
   return out;
 }
 
+// `ci-red` writes issues in mode `file`, its strictest: for the guard that is enforce, never backwards from report.
+const rank = (mode) => MODES.indexOf(mode === 'file' ? 'enforce' : mode);
+
 /**
  * The guard's findings. `base` and `head` are Maps of path → file text (the merge base and the PR); `changed` is the
  * list of changed paths and `renames` a Map of old → new path for moved files. Every finding carries the `label` its
@@ -111,9 +114,9 @@ export function guard({ base, head, changed = [], renames = new Map(), config = 
   const baseGates = parse(base, GATES_FILE) ?? {};
   const headGates = parse(head, GATES_FILE) ?? {};
   for (const [gate, entry] of Object.entries(baseGates)) {
-    const was = MODES.indexOf(entry?.mode);
+    const was = rank(entry?.mode);
     const now = Object.hasOwn(headGates, gate) ? headGates[gate]?.mode : undefined;
-    if (MODES.indexOf(now) < was)
+    if (rank(now) < was)
       failures.push({
         label: `${gate} mode`, // its own label: no file line can allow switching a gate down
         where: GATES_FILE,
