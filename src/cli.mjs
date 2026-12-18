@@ -1,6 +1,6 @@
 // The `aurum-gates` command (DS-059 §4.1). Exit codes: 0 clean (or findings in `report`), 1 findings, 2 the gate could
 // not run (a bad command, an unknown gate, a crash, a missing or broken file).
-import { appendFileSync, existsSync } from 'node:fs';
+import { appendFileSync, existsSync, readFileSync } from 'node:fs';
 import { join, relative, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { EXIT_BROKEN, EXIT_FINDINGS, GATES_FILE, countFailures, finish, modeOf, readJson, runGate } from './gate.mjs';
@@ -12,11 +12,12 @@ import { LEDGER_FILE, initLedger, readLedger, verdict } from './ledger.mjs';
 import { run as runProbe } from './probe.mjs';
 import { run as runProof } from './proof.mjs';
 import { run as runGuard } from './guard.mjs';
+import { readConfig, reportFailure } from './ci-red.mjs';
 import { nightlyGreen, nightlyIssue } from './nightly.mjs';
 import { fileIssues, scan } from './sast.mjs';
 import { initBaseline, tighten } from './tighten.mjs';
 
-const USAGE = `usage: aurum-gates run <gate> | tighten <gate> | init <gate> | pr-evidence [--all] | sast-issues | nightly-issue --fingerprint <slug> (--title <text> [--detail <text>] | --green) | flake-hunt --repo <owner/name> [--days <n>] [--workflow <file>] [--dry-run] [--init-ledger] | regression-proof --test <path>::<name> [--base <ref>] [--runner vitest|playwright] | flake-probe [--base <ref>] [--runner vitest|playwright] [--cap <n>] [--grep-invert <re>] | flake-record --repo <r> --sha <s> --run <url> <firstDir> <lastDir> | baseline-guard [--base <ref>] [--report=<label>] [--config <module>]`;
+const USAGE = `usage: aurum-gates run <gate> | tighten <gate> | init <gate> | pr-evidence [--all] | sast-issues | report-failure | nightly-issue --fingerprint <slug> (--title <text> [--detail <text>] | --green) | flake-hunt --repo <owner/name> [--days <n>] [--workflow <file>] [--dry-run] [--init-ledger] | regression-proof --test <path>::<name> [--base <ref>] [--runner vitest|playwright] | flake-probe [--base <ref>] [--runner vitest|playwright] [--cap <n>] [--grep-invert <re>] | flake-record --repo <r> --sha <s> --run <url> <firstDir> <lastDir> | baseline-guard [--base <ref>] [--report=<label>] [--config <module>]`;
 
 /** Whether quality/gates.json lists the gate. A missing file or entry is false; an unreadable file still throws. */
 const hasEntry = (root, gate) => existsSync(join(root, GATES_FILE)) && Object.hasOwn(readJson(root, GATES_FILE), gate);
@@ -88,6 +89,28 @@ export async function main(argv, { root = process.cwd(), gates = GATES, hunter, 
       return { code: 0, summary: `nightly-issue: ${line}`, text: `nightly-issue: ${line}` };
     } catch (error) {
       return broken(`nightly-issue: ${error.message}`);
+    }
+  }
+  if (command === 'report-failure') {
+    const { GITHUB_TOKEN: token, GITHUB_REPOSITORY: repo, GITHUB_EVENT_PATH: eventPath } = process.env;
+    if (!token || !repo || !eventPath)
+      return broken('report-failure needs GITHUB_TOKEN, GITHUB_REPOSITORY and GITHUB_EVENT_PATH');
+    try {
+      const { lines } = await reportFailure({
+        gh: hunter ?? githubApi(token),
+        repo,
+        event: JSON.parse(readFileSync(eventPath, 'utf8')),
+        config: readConfig(root),
+      });
+      const text = lines.map((l) => `report-failure: ${l}`).join('\n');
+      if (process.env.GITHUB_STEP_SUMMARY)
+        appendFileSync(
+          process.env.GITHUB_STEP_SUMMARY,
+          `### report-failure\n${lines.map((l) => `- ${l}`).join('\n')}\n`,
+        );
+      return { code: 0, summary: text, text };
+    } catch (error) {
+      return broken(`report-failure: ${error.message}`);
     }
   }
   if (command === 'flake-hunt') {

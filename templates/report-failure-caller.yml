@@ -1,0 +1,20 @@
+name: CI · Report failure caller
+run-name: CI · Report failure caller · ${{ github.event.workflow_run.name }}
+# PLAN-self-healing-ci. Every failed run on main, a schedule, a dispatch or a dependabot PR becomes (in step B2) one
+# issue the fix intake briefs. The copy for each repo is templates/report-failure-caller.yml in
+# aurum-education/aurum-gates; keep them identical, and change TAG (both places) only there. Mode and the list of
+# workflows that already file their own issue: gate `ci-red` in quality/gates.json.
+on:
+  workflow_run:
+    workflows: ['*']
+    types: [completed]
+permissions: {}
+jobs:
+  report:
+    uses: aurum-education/aurum-gates/.github/workflows/report-failure.yml@v1.19.0
+    with:
+      tag: v1.19.0
+    permissions:
+      actions: read
+      issues: write
+      contents: read
