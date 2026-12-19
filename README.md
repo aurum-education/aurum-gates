@@ -171,6 +171,10 @@ gate's mode in `quality/gates.json` (`"pr-evidence": { "mode": "report" }`). It 
 - A `type: feature` PR touching a visible path also needs `guide: <audience>/<slug>` (the guide it adds or updates, such as
   `teacher/assign-test`) or `guide: none — <reason>` (DS-049 §4.9). Fixes, refactors, docs and log PRs need none.
 - A `type: log` PR touching only `vault/50-Implementation/` and the Changelog needs no review marker.
+- A PR whose `Work:`, `breakit:`, `Fixes`, `Closes` or `Resolves` line names an issue of `aurum-education/isomorph-workspace`
+  that carries the label `breakit` needs `breakit:confirmed` on it and a `regression-test:` line (SYNTH-AUTH-S3e). The labels
+  are read with `BREAKIT_ISSUES_TOKEN` (a bot App token, `issues: read` on that repository only: its issues are private to it);
+  without the variable the check is skipped and the job log says so, so only repos that mint it (aurum-web, aurum-api) enforce it.
 - `evidence-exempt: <reason>` in the body passes a hand-made PR (listed in the job summary); a bot author passes.
 - In `report` the status is green and its description lists what is missing; in `ratchet` or `enforce` it is red. No PR
   comment is written. The job exits 0 unless it could not run (2).

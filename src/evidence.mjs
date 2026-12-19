@@ -3,6 +3,8 @@
 // runs PR code; the workflow that calls it runs from the base branch's copy.
 //   aurum-gates pr-evidence [--all]
 //   PR_NUMBER (the one PR), --all (every open PR: the rollout run before a ruleset requires the status),
+//   BREAKIT_ISSUES_TOKEN (optional: `issues: read` on aurum-education/isomorph-workspace; with it a PR that links a `breakit`
+//   issue needs `breakit:confirmed` on it and a `regression-test:` line, SYNTH-AUTH-S3e),
 //   GITHUB_TOKEN, GITHUB_REPOSITORY, GITHUB_RUN_ID / GITHUB_SERVER_URL (the status's link).
 // The mode is `pr-evidence` in quality/gates.json of the checked-out base: `report` posts a green status whose
 // description lists what is missing; `ratchet` and `enforce` post a red one. The job itself fails only when the check
@@ -44,6 +46,14 @@ export const RULES = {
     fix: 'add `regression-test: <path>::<test name>` with a test file this PR changes.',
     allow: '`regression-test: none — <reason>` when there is no runnable test; the reviewer accepts the reason.',
   },
+  'breakit-unconfirmed': {
+    why: 'a break-it finding is a claim: it is fixed only after the triage thread reproduced it twice and set `breakit:confirmed`. SYNTH-AUTH-S3e §2.',
+    fix: 'have the triage thread reproduce the finding and label the issue `breakit:confirmed`, or link another issue.',
+  },
+  'breakit-regression-test': {
+    why: 'a fix of a break-it finding leaves a regression test, named in the body. SYNTH-AUTH-S3e §3.',
+    fix: 'add `regression-test: <path>::<test name>` (and `type: fix`).',
+  },
   guide: {
     why: 'a feature a person sees comes with its user guide, or says why none is needed. DS-049 §4.9, DS-059 §4.8.',
     fix: 'add a line `guide: <audience>/<slug>` (for example `guide: teacher/assign-test`) naming the guide this PR adds or updates.',
@@ -74,6 +84,17 @@ export const RULES = {
 
 const line = (body, re) => re.exec(body);
 
+export const ISSUES_REPO = 'aurum-education/isomorph-workspace';
+const BREAKIT_MAX_REFS = 5;
+
+/** Issue numbers of isomorph-workspace named on a `Work:`, `breakit:`, `Fixes`, `Closes` or `Resolves` line of a PR body, in order, at most five. */
+export function issueRefs(body) {
+  const refs = new Set();
+  for (const text of body.split('\n').filter((l) => /^(?:Work|breakit|Fixes|Closes|Resolves)\b/i.test(l)))
+    for (const m of text.matchAll(/aurum-education\/isomorph-workspace#(\d+)/g)) refs.add(Number(m[1]));
+  return [...refs].slice(0, BREAKIT_MAX_REFS);
+}
+
 const isMarker = (c) => MARKER.test((c.body ?? '').split('\n', 1)[0].trim());
 
 /**
@@ -93,9 +114,20 @@ export function markersOf(comments, writers = new Set()) {
 /**
  * The findings for one PR. Inputs are data only: `body`, `bot` (a bot author), `files` (changed paths), `specs`
  * (`[{ id, substantial }]` of changed specs), `markers`, `patchIdOf(sha)` (undefined for a SHA this repository lacks),
- * `headPatchId`, `visible(file)`. Returns `{ findings: [{ rule, where, detail }], notes: [string], exempt? }`.
+ * `headPatchId`, `visible(file)`, `issues` (labels by number of the linked isomorph-workspace issues; empty when they were
+ * not read). Returns `{ findings: [{ rule, where, detail }], notes: [string], exempt? }`.
  */
-export function evaluate({ body = '', bot = false, files, specs = [], markers, patchIdOf, headPatchId, visible }) {
+export function evaluate({
+  body = '',
+  bot = false,
+  files,
+  specs = [],
+  markers,
+  patchIdOf,
+  headPatchId,
+  visible,
+  issues = {},
+}) {
   const exempt = line(body, /^evidence-exempt: (\S.*)$/m);
   if (bot) return { findings: [], notes: [], exempt: 'bot author' };
   if (exempt) return { findings: [], notes: [], exempt: exempt[1] };
@@ -115,6 +147,12 @@ export function evaluate({ body = '', bot = false, files, specs = [], markers, p
     else if (!test || !files.includes(path))
       add('regression-test', test ? `"${path}" is not a file this PR changes` : 'No `regression-test:` line');
   }
+
+  const breakit = Object.entries(issues).filter(([, labels]) => labels.includes('breakit'));
+  for (const [number, labels] of breakit)
+    if (!labels.includes('breakit:confirmed')) add('breakit-unconfirmed', `#${number} has no breakit:confirmed label`);
+  if (breakit.length && type !== 'fix' && !line(body, /^regression-test: \S/m))
+    add('breakit-regression-test', 'The PR links a break-it issue and has no `regression-test:` line');
 
   const needsGuide = type === 'feature' && files.some(visible);
   if (needsGuide) {
@@ -281,8 +319,29 @@ async function writersOf(api, comments) {
   return { writers, notes };
 }
 
+/**
+ * Labels of the linked isomorph-workspace issues, read with the token of `issuesApi` (issues: read on that repository only;
+ * the issues are private to it). No token means not read, said in a note; a number that is not an issue is skipped, any other
+ * refusal fails the run.
+ */
+async function labelsOf(issuesApi, refs) {
+  if (!refs.length) return { issues: {}, notes: [] };
+  if (!issuesApi) return { issues: {}, notes: ['break-it triage: not checked (no BREAKIT_ISSUES_TOKEN)'] };
+  const issues = {};
+  const notes = [];
+  for (const n of refs) {
+    try {
+      issues[n] = (await issuesApi(`/issues/${n}`)).labels.map((l) => (typeof l === 'string' ? l : l.name));
+    } catch (error) {
+      if (!error.message.includes('HTTP 404')) throw error;
+      notes.push(`break-it triage: #${n} is not an issue of ${ISSUES_REPO}`);
+    }
+  }
+  return { issues, notes };
+}
+
 /** Evaluates one PR (an object of GitHub's pulls API) and posts its status. Returns the line for the summary. */
-async function check({ root, api, pr, mode, visible, targetUrl }) {
+async function check({ root, api, issuesApi, pr, mode, visible, targetUrl }) {
   const { number, head, base } = pr;
   git(root, ['fetch', '--no-tags', '--filter=blob:none', '-q', 'origin', `refs/pull/${number}/head`]);
   if (!have(root, head.sha) || !have(root, base.sha))
@@ -296,7 +355,9 @@ async function check({ root, api, pr, mode, visible, targetUrl }) {
     if (!cache.has(sha)) cache.set(sha, have(root, sha) ? patchId(root, base.sha, sha) : undefined);
     return cache.get(sha);
   };
+  const { issues, notes: issueNotes } = await labelsOf(issuesApi, issueRefs(pr.body ?? ''));
   const result = evaluate({
+    issues,
     body: pr.body ?? '',
     bot: pr.user?.type === 'Bot',
     files,
@@ -315,7 +376,7 @@ async function check({ root, api, pr, mode, visible, targetUrl }) {
     message({ gate: GATE, mode, where: `#${number}`, ...RULES[f.rule], rule: f.rule, detail: f.detail }),
   );
   const extra = [
-    ...[...seen, ...result.notes].map((n) => `  note: ${n}`),
+    ...[...seen, ...issueNotes, ...result.notes].map((n) => `  note: ${n}`),
     ...(result.exempt ? [`  exempt: ${result.exempt}`] : []),
   ];
   return {
@@ -350,11 +411,14 @@ export async function run(
     const matchers = globs.map((g) => globMatcher(g));
     const visible = (file) => matchers.some((m) => m(file));
     const api = makeApi({ token, repo, fetch, sleep });
+    const issuesApi = env.BREAKIT_ISSUES_TOKEN
+      ? makeApi({ token: env.BREAKIT_ISSUES_TOKEN, repo: ISSUES_REPO, fetch, sleep })
+      : undefined;
     const targetUrl = run ? `${server ?? 'https://github.com'}/${repo}/actions/runs/${run}` : undefined;
     const prs = all ? await pages(api, '/pulls?state=open') : [await api(`/pulls/${number}`)];
     const lines = [];
     for (const pr of prs.filter((p) => p.state === 'open'))
-      lines.push(await check({ root, api, pr, mode, visible, targetUrl }));
+      lines.push(await check({ root, api, issuesApi, pr, mode, visible, targetUrl }));
     const text = lines.map((l) => l.text).join('\n') || 'no open PR to check';
     const summary = `GATE ${GATE}: ${lines.length} PR(s) checked in ${mode} mode, ${lines.filter((l) => l.failing).length} failing status(es).`;
     if (env.GITHUB_STEP_SUMMARY) appendFileSync(env.GITHUB_STEP_SUMMARY, `${text}\n${summary}\n`);

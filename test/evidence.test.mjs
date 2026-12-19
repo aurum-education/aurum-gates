@@ -6,7 +6,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { after, describe, it } from 'node:test';
-import { evaluate, markersOf, statusOf } from '../src/evidence.mjs';
+import { evaluate, issueRefs, markersOf, statusOf } from '../src/evidence.mjs';
 import { globMatcher } from '../src/glob.mjs';
 import { main } from '../src/cli.mjs';
 
@@ -58,6 +58,34 @@ describe('type: fix', () => {
   });
   it('fails with none and no reason', () =>
     assert.deepEqual(rules({ body: fix(['regression-test: none']) }), ['regression-test']));
+});
+
+describe('a fix of a break-it issue (SYNTH-AUTH-S3e AC3)', () => {
+  const WS = 'aurum-education/isomorph-workspace';
+  const linked = (...extra) => body('type: fix', 'step: 6.1', `breakit: ${WS}#41`, ...extra);
+  const files = ['src/a.js', 'test/a.test.mjs'];
+  const test = 'regression-test: test/a.test.mjs::it works';
+  const r = (b, labels) => rules({ body: b, files, issues: { 41: labels } });
+  it('reads the issue numbers of the Work, breakit, Fixes, Closes and Resolves lines only', () => {
+    assert.deepEqual(
+      issueRefs(`Work: ${WS}#3\nbreakit: ${WS}#4, ${WS}#5\nFixes ${WS}#6\nsee ${WS}#7\nCloses o/r#8`),
+      [3, 4, 5, 6],
+    );
+    assert.deepEqual(issueRefs(`Work: ${WS}#3 ${WS}#3`), [3]);
+  });
+  it('fails when the issue has no breakit:confirmed label, with each triage verdict but confirmed', () => {
+    for (const verdict of ['', 'breakit:by-design', 'breakit:spec-gap', 'breakit:cannot-reproduce'])
+      assert.deepEqual(r(linked(test), ['breakit', ...(verdict ? [verdict] : [])]), ['breakit-unconfirmed']);
+  });
+  it('passes with breakit:confirmed and a regression test', () =>
+    assert.deepEqual(r(linked(test), ['breakit', 'breakit:confirmed']), []));
+  it('fails a linked break-it issue whose PR has no regression-test line, and not twice for a fix', () => {
+    const bare = body('type: feature', 'step: 6.1', `breakit: ${WS}#41`);
+    assert.deepEqual(r(bare, ['breakit', 'breakit:confirmed']), ['breakit-regression-test']);
+    assert.deepEqual(r(linked(), ['breakit', 'breakit:confirmed']), ['regression-test']);
+  });
+  it('leaves an issue that is not a break-it issue alone', () =>
+    assert.deepEqual(r(body('type: feature', 'step: 6.1', `Work: ${WS}#41`), ['step']), []));
 });
 
 describe('the review marker', () => {
@@ -232,7 +260,7 @@ function repo(mode = 'report') {
   return root;
 }
 /** A fake GitHub: serves one PR and its comments, records the statuses posted. */
-function github({ pr, comments = [] }) {
+function github({ pr, comments = [], issues = {} }) {
   const posted = [];
   const answer = (data) => ({ ok: true, status: 200, json: async () => data });
   const fetch = async (url, init = {}) => {
@@ -244,6 +272,13 @@ function github({ pr, comments = [] }) {
     if (path === `/pulls/${pr.number}`) return answer(pr);
     if (path === '/pulls') return answer([pr]);
     if (path === `/issues/${pr.number}/comments`) return answer(comments);
+    const issue = /^\/aurum-education\/isomorph-workspace\/issues\/(\d+)$/.exec(
+      new URL(url).pathname.replace('/repos', ''),
+    )?.[1];
+    if (issue)
+      return issues[issue]
+        ? answer({ labels: issues[issue].map((name) => ({ name })) })
+        : { ok: false, status: 404, json: async () => ({}) };
     const who = /^\/collaborators\/([^/]+)\/permission$/.exec(path)?.[1];
     if (who === 'denied') return { ok: false, status: 403, json: async () => ({}) };
     if (who) return who === 'writer' ? answer({ permission: 'write' }) : answer({ permission: 'read' });
@@ -393,6 +428,32 @@ describe('where the status goes and how it fails (AC2, AC3)', () => {
       assert.match(gh.posted[0].description, /attribution, type, step, review-missing/);
       assert.match(result.text, /GATE pr-evidence ✗ #7 {2}attribution/);
     }
+  });
+
+  it('reads the labels of a linked break-it issue with its own token, and skips the check without one', async () => {
+    const root = repo();
+    git(root, 'checkout', '-qb', 'pr');
+    const head = commit(root, 'change', { 'src/a.js': 'a\nb\n', 'test/a.test.mjs': 't\n' });
+    git(root, 'checkout', '-q', 'main');
+    const prBody = body(
+      'type: fix',
+      'step: 6.1',
+      'breakit: aurum-education/isomorph-workspace#41',
+      'regression-test: test/a.test.mjs::it works',
+    );
+    const gh = (labels) => github({ pr: prOf(root, head, prBody), comments: [review(head)], issues: { 41: labels } });
+    const first = gh(['breakit']);
+    await evidence(root, first, { BREAKIT_ISSUES_TOKEN: 'i' });
+    assert.match(first.posted[0].description, /breakit-unconfirmed/);
+    const confirmed = gh(['breakit', 'breakit:confirmed']);
+    await evidence(root, confirmed, { BREAKIT_ISSUES_TOKEN: 'i' });
+    assert.equal(confirmed.posted[0].description, 'ok');
+    const unread = gh(['breakit']);
+    const result = await evidence(root, unread);
+    assert.equal(unread.posted[0].description, 'ok');
+    assert.match(result.text, /break-it triage: not checked/);
+    const gone = github({ pr: prOf(root, head, prBody), comments: [review(head)] });
+    assert.match((await evidence(root, gone, { BREAKIT_ISSUES_TOKEN: 'i' })).text, /#41 is not an issue/);
   });
 
   it('evaluates every open PR with --all', async () => {
