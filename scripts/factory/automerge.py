@@ -17,7 +17,7 @@ INTS = re.compile(r"\b\d+\b")
 
 REMOVABLE = re.compile(r"(^docs/.*\.md$)|(\.test\.[a-z]+$)|(^|/)tests?/")  # deletes are refused outside docs and tests
 
-def marker_ok(comments, reviewers, head, author=None):
+def marker_ok(comments, reviewers, head, author=None):  # author=None: the owner allows self-approval (FACTORY_ALLOW_SELF=1, decision 2026-12-20)
     """The marker counts only from a named reviewer login and only for the current head sha: a push voids it."""
     for c in comments:
         first = (c.get("body") or "").split("\n", 1)[0].strip()
@@ -51,7 +51,7 @@ def decide(d):
         patch = patch or ""
         if BASELINE.search(f["path"]) and baseline_raised(patch): return False, "baseline raise"
         if f["path"].startswith("vault/") and SPEC_APPROVED.search(patch): return False, "spec status to approved"
-    if not marker_ok(d["comments"], set(d["reviewers"]), pr["head_sha"], pr.get("author")): return False, "no marker from a named reviewer for this head"
+    if not marker_ok(d["comments"], set(d["reviewers"]), pr["head_sha"], None if d.get("allow_self") else pr.get("author")): return False, "no marker from a named reviewer for this head"
     return True, "ok"
 
 if __name__ == "__main__":

@@ -34,7 +34,7 @@ def main():
     here = os.environ.get("PAUSED_REPO")
     if here: paused = bool(gh(f"repos/{here}/issues?state=open&labels=factory:paused&per_page=1"))
     ok, why = decide({"pr": {"head_sha": pr["head"]["sha"], "body": pr["body"], "draft": pr["draft"], "author": pr["user"]["login"]}, "files": files, "comments": comments,
-                      "reviewers": [r for r in os.environ["REVIEWERS"].split(",") if r], "paused": paused})
+                      "reviewers": [r for r in os.environ["REVIEWERS"].split(",") if r], "paused": paused, "allow_self": os.environ.get("ALLOW_SELF") == "1"})
     # Without a required check, auto-merge would merge at once (RB-051): refuse to arm.
     if ok and not any(r["type"] == "required_status_checks" for r in gh(f"repos/{repo}/rules/branches/{pr['base']['ref']}")): ok, why = False, "no required checks on the base branch"
     if ok:
