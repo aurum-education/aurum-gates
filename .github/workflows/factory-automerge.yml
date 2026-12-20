@@ -15,7 +15,7 @@ jobs:
     concurrency:
       group: factory-automerge-${{ github.event.pull_request.number || github.event.issue.number }}
       cancel-in-progress: false
-    runs-on: ubuntu-latest # hosted: it holds FACTORY_ARM_TOKEN, and a slim job gets no secret (infra tests/runners.test.mjs)
+    runs-on: ubuntu-latest # hosted: it holds FACTORY_APP_KEY, and a slim job gets no secret (infra tests/runners.test.mjs)
     timeout-minutes: 5
     permissions:
       contents: write # `gh pr merge --auto` needs it
@@ -27,10 +27,24 @@ jobs:
           ref: ${{ github.event.repository.default_branch }}
           sparse-checkout: scripts/factory
           persist-credentials: false
+      # A merge armed by GITHUB_TOKEN starts no `push` workflow (release, spasync), and it cannot read the private workspace's paused label:
+      # the factory App's short-lived token does both (RB-064). Without the App the step fails and nothing arms.
+      - name: Mint the factory App token
+        id: app
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          app-id: ${{ vars.FACTORY_APP_ID }}
+          private-key: ${{ secrets.FACTORY_APP_KEY }}
+          owner: aurum-education
+          repositories: |-
+            ${{ github.event.repository.name }}
+            isomorph-workspace
+          permission-contents: write
+          permission-pull-requests: write
+          permission-issues: read
       - run: python3 scripts/factory/arm.py
         env:
-          # A merge armed by GITHUB_TOKEN starts no `push` workflow (release, spasync): a repo with push-triggered deploys needs the App token FACTORY_ARM_TOKEN first (RB-064).
-          GH_TOKEN: ${{ secrets.FACTORY_ARM_TOKEN || github.token }}
+          GH_TOKEN: ${{ steps.app.outputs.token }}
           REPO: ${{ github.repository }}
           PR: ${{ github.event.pull_request.number || github.event.issue.number }}
           REVIEWERS: ${{ vars.FACTORY_REVIEWERS }}
