@@ -1,5 +1,5 @@
-name: factory-automerge
-run-name: factory-automerge · #${{ github.event.pull_request.number || github.event.issue.number }}
+name: PR · Factory auto-merge
+run-name: PR · Factory auto-merge · PR ${{ github.event.pull_request.number || github.event.issue.number }}
 # DS-132 §4.6 item 2, PROD-05: arms squash auto-merge on a green PR whose `independent-review: pass <sha>` marker was posted by a named reviewer
 # login for the current head; disarms on every push. Runs the default branch's copy (pull_request_target, issue_comment): the PR is data, never code.
 # The reviewers are the repository variable FACTORY_REVIEWERS (comma, logins). Never auto-merged: see scripts/factory/automerge.py.
@@ -15,7 +15,7 @@ jobs:
     concurrency:
       group: factory-automerge-${{ github.event.pull_request.number || github.event.issue.number }}
       cancel-in-progress: false
-    runs-on: ubuntu-slim # ADR-0108
+    runs-on: ubuntu-latest # hosted: it holds FACTORY_ARM_TOKEN, and a slim job gets no secret (infra tests/runners.test.mjs)
     timeout-minutes: 5
     permissions:
       contents: write # `gh pr merge --auto` needs it
