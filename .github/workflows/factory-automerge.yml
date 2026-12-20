@@ -1,0 +1,37 @@
+name: factory-automerge
+run-name: factory-automerge · #${{ github.event.pull_request.number || github.event.issue.number }}
+# DS-132 §4.6 item 2, PROD-05: arms squash auto-merge on a green PR whose `independent-review: pass <sha>` marker was posted by a named reviewer
+# login for the current head; disarms on every push. Runs the default branch's copy (pull_request_target, issue_comment): the PR is data, never code.
+# The reviewers are the repository variable FACTORY_REVIEWERS (comma, logins). Never auto-merged: see scripts/factory/automerge.py.
+on:
+  pull_request_target:
+    types: [opened, synchronize, reopened, ready_for_review, edited]
+  issue_comment:
+    types: [created]
+permissions: {}
+jobs:
+  arm:
+    if: github.event_name == 'pull_request_target' || (github.event.issue.pull_request && startsWith(github.event.comment.body, 'independent-review:'))
+    concurrency:
+      group: factory-automerge-${{ github.event.pull_request.number || github.event.issue.number }}
+      cancel-in-progress: false
+    runs-on: ubuntu-slim # ADR-0108
+    timeout-minutes: 5
+    permissions:
+      contents: write # `gh pr merge --auto` needs it
+      pull-requests: write
+      issues: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          sparse-checkout: scripts/factory
+          persist-credentials: false
+      - run: python3 scripts/factory/arm.py
+        env:
+          # A merge armed by GITHUB_TOKEN starts no `push` workflow (release, spasync): a repo with push-triggered deploys needs the App token FACTORY_ARM_TOKEN first (RB-064).
+          GH_TOKEN: ${{ secrets.FACTORY_ARM_TOKEN || github.token }}
+          REPO: ${{ github.repository }}
+          PR: ${{ github.event.pull_request.number || github.event.issue.number }}
+          REVIEWERS: ${{ vars.FACTORY_REVIEWERS }}
+          PAUSED_REPO: ${{ vars.FACTORY_SCOREBOARD_REPO }}
