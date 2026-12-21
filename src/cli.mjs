@@ -12,7 +12,7 @@ import { LEDGER_FILE, initLedger, readLedger, verdict } from './ledger.mjs';
 import { run as runProbe } from './probe.mjs';
 import { run as runProof } from './proof.mjs';
 import { run as runGuard } from './guard.mjs';
-import { readConfig, reportFailure } from './ci-red.mjs';
+import { readConfig, readTransient, reportFailure } from './ci-red.mjs';
 import { nightlyGreen, nightlyIssue } from './nightly.mjs';
 import { fileIssues, scan } from './sast.mjs';
 import { initBaseline, tighten } from './tighten.mjs';
@@ -100,7 +100,7 @@ export async function main(argv, { root = process.cwd(), gates = GATES, hunter, 
         gh: hunter ?? githubApi(token),
         repo,
         event: JSON.parse(readFileSync(eventPath, 'utf8')),
-        config: readConfig(root),
+        config: { ...readConfig(root), transient: readTransient(root) },
       });
       const text = lines.map((l) => `report-failure: ${l}`).join('\n');
       if (process.env.GITHUB_STEP_SUMMARY)

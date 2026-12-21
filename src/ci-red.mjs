@@ -25,6 +25,10 @@ const DEPLOY = /^(release|deploy|spasync|ops-)/;
 const SECURITY = /^(scan|osv|sast)/;
 /** Runner-infrastructure steps whose failure is transient: `<step name>:<conclusion>` (never message text). */
 export const TRANSIENT = new Set(['Set up job:failure', 'Initialize containers:failure']);
+const TRANSIENT_FILE = 'quality/transient.json';
+const SIGNATURE = /^[^:\n]{1,80}:(failure|timed_out|cancelled)$/;
+export const RERUN_PER_DAY = 2; // reruns of one workflow within 24 hours, then the issue stands
+export const RERUN_BACKOFF_MS = [60_000, 300_000]; // wait before the first and the second rerun of a day
 
 const marker = (fp) => `<!-- ci-red: ${fp} -->`;
 const slug = (s) =>
@@ -47,17 +51,38 @@ export function fingerprint({ repo, workflow, job, pr }) {
   return `${full.slice(0, 53)}-${createHash('sha256').update(full).digest('hex').slice(0, 10)}`;
 }
 
+/**
+ * The transient signatures: the built-in runner-infrastructure two plus the rows of `quality/transient.json`
+ * (`{"rows":[{"signature":"<step>:<conclusion>","reason":"..."}]}`). A row with no reason is refused.
+ */
+export function readTransient(root) {
+  const out = new Set(TRANSIENT);
+  if (!existsSync(join(root, TRANSIENT_FILE))) return out;
+  const rows = readJson(root, TRANSIENT_FILE)?.rows;
+  if (!Array.isArray(rows)) throw new Error(`${TRANSIENT_FILE} must hold {"rows": [...]}`);
+  for (const r of rows) {
+    if (typeof r?.signature !== 'string' || !SIGNATURE.test(r.signature))
+      throw new Error(`${TRANSIENT_FILE}: signature must be "<step name>:<conclusion>"`);
+    if (typeof r.reason !== 'string' || !r.reason.trim())
+      throw new Error(`${TRANSIENT_FILE}: ${r.signature} needs a reason`);
+    out.add(r.signature);
+  }
+  return out;
+}
+
 /** The mode and exclude list from `quality/gates.json`. A repo with no `ci-red` entry is in report. */
 export function readConfig(root) {
-  if (!existsSync(join(root, GATES_FILE))) return { mode: 'report', exclude: [] };
+  if (!existsSync(join(root, GATES_FILE))) return { mode: 'report', exclude: [], rerun: false };
   const gates = readJson(root, GATES_FILE);
   const entry = gates?.[GATE];
-  if (entry === undefined) return { mode: 'report', exclude: [] };
+  if (entry === undefined) return { mode: 'report', exclude: [], rerun: false };
   if (!CI_MODES.includes(entry.mode)) throw new Error(`gate "${GATE}" mode must be one of ${CI_MODES.join(', ')}`);
   const exclude = entry.exclude ?? [];
   if (!Array.isArray(exclude) || exclude.some((n) => typeof n !== 'string'))
     throw new Error(`gate "${GATE}" exclude must be a list of workflow file names`);
-  return { mode: entry.mode, exclude };
+  if (entry.rerun !== undefined && typeof entry.rerun !== 'boolean')
+    throw new Error(`gate "${GATE}" rerun must be true or false`);
+  return { mode: entry.mode, exclude, rerun: entry.rerun === true };
 }
 
 // `name` of a run is its run-name (it carries the sha), so a workflow is told by its file: `nightly.yml` is `nightly`.
@@ -134,6 +159,7 @@ export function plan({
   shaRuns = [],
   prStates = {},
   exclude = [],
+  transient = TRANSIENT,
   now,
 }) {
   const verdict = triage(run, exclude);
@@ -210,7 +236,7 @@ export function plan({
       run.event === 'schedule'
         ? severity({ run, job: job.name, redSince, now })
         : severity({ run, job: job.name, prevConclusion: history.prev, redSince, now });
-    const rerun = run.run_attempt === 1 && !NO_RERUN.test(base(run.path)) && signature && TRANSIENT.has(signature);
+    const rerun = run.run_attempt === 1 && !NO_RERUN.test(base(run.path)) && signature && transient.has(signature);
     if (found) {
       if (field(found.body, 'Last run') === run.html_url) {
         ops.push({ op: 'noop', issue: found.number, fp, why: 'run-counted' });
@@ -218,7 +244,7 @@ export function plan({
       }
       // Only a runner-infrastructure signature asks for a resilience PR: a real failing step is fixed, never retried.
       const again =
-        signature && TRANSIENT.has(signature) && (found.body ?? '').includes(`<!-- signature: ${signature} -->`);
+        signature && transient.has(signature) && (found.body ?? '').includes(`<!-- signature: ${signature} -->`);
       ops.push({
         op: 'update',
         issue: found.number,
@@ -246,7 +272,7 @@ export function plan({
     } else {
       adds.push({ op: 'file', ...common, sev, runs: 1, since: run.created_at });
     }
-    if (rerun) ops.push({ op: 'rerun', run: run.id, signature });
+    if (rerun) ops.push({ op: 'rerun', run: run.id, signature, workflowId: run.workflow_id });
   }
 
   // Mass failure: past five new fingerprints within the hour, one issue lists them (a registry or GitHub outage).
@@ -353,7 +379,15 @@ async function listOpen(gh, repo, label) {
  * Writes what `plan` asked for (mode `file`) and returns one log line per op. `issues` is what the plan read, for the
  * body of an issue it edits. The one rerun is not made here: it needs `actions: write`, which the caller does not hold.
  */
-export async function applyOps({ gh, repo, ops, issues = [], now }) {
+export async function applyOps({
+  gh,
+  repo,
+  ops,
+  issues = [],
+  now,
+  rerun = false,
+  sleep = (ms) => new Promise((r) => setTimeout(r, ms)),
+}) {
   const stamp = now.toISOString();
   const lines = [];
   const bodyOfIssue = (n) => issues.find((i) => i.number === n)?.body ?? '';
@@ -479,9 +513,36 @@ export async function applyOps({ gh, repo, ops, issues = [], now }) {
         }
         break;
       }
-      case 'rerun':
-        lines.push(`rerun of run ${o.run} not made (${o.signature}): the caller holds no actions: write`);
+      case 'rerun': {
+        if (!rerun) {
+          lines.push(`rerun of run ${o.run} not made (${o.signature}): the caller holds no actions: write`);
+          break;
+        }
+        if (!o.workflowId) throw new Error(`rerun of run ${o.run} has no workflowId: re-plan the run`);
+        // Reruns of this workflow in the last day: the run list shows run_attempt of each, so no state is kept.
+        const today = async () => {
+          const day = new Date(now - 864e5).toISOString();
+          const list = await gh(
+            `/repos/${repo}/actions/workflows/${o.workflowId}/runs?branch=main&created=>=${day}&per_page=100`,
+          );
+          return (list.workflow_runs ?? []).filter((r) => r.run_attempt > 1).length;
+        };
+        const done = await today();
+        if (done >= RERUN_PER_DAY) {
+          lines.push(`rerun of run ${o.run} not made (${o.signature}): ${done} reruns of this workflow today`);
+          break;
+        }
+        await sleep(RERUN_BACKOFF_MS[done]);
+        // Another report-failure run may have reran during the wait: count again before the POST.
+        const after = await today();
+        if (after >= RERUN_PER_DAY) {
+          lines.push(`rerun of run ${o.run} not made (${o.signature}): ${after} reruns of this workflow today`);
+          break;
+        }
+        await gh(`/repos/${repo}/actions/runs/${o.run}/rerun-failed-jobs`, { method: 'POST' });
+        lines.push(`reran failed jobs of run ${o.run} (${o.signature}), rerun ${done + 1} of ${RERUN_PER_DAY} today`);
         break;
+      }
       default:
         lines.push(describe(o));
     }
@@ -533,7 +594,20 @@ export async function reportFailure({ gh, repo, event, config, now = new Date() 
         []
       ).map((r) => base(r.path));
   }
-  const ops = plan({ repo, run, jobs, prior, history, issues, shaRuns, prStates, exclude: config.exclude, now });
-  if (config.mode === 'file') return { lines: await applyOps({ gh, repo, ops, issues, now }), ops };
+  const ops = plan({
+    repo,
+    run,
+    jobs,
+    prior,
+    history,
+    issues,
+    shaRuns,
+    prStates,
+    exclude: config.exclude,
+    transient: config.transient,
+    now,
+  });
+  if (config.mode === 'file')
+    return { lines: await applyOps({ gh, repo, ops, issues, now, rerun: config.rerun, sleep: config.sleep }), ops };
   return { lines: ops.map(describe), ops };
 }
