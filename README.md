@@ -68,7 +68,7 @@ reviewer reads the line. A baseline file may first appear only in the PR that ad
 moved source file (git rename detection) carries its count: a rename with an equal or lower count is neutral.
 
 A repo that watches more files passes a `config` (see `DEFAULT_CONFIG` in `src/guard.mjs`), as aurum-web does for its UX
-gates (DS-060 §4.5).
+gates (DS-060 §4.5). A watched file may be `growOnly: true` (DS-134's `quality/chaos-seeds.json`): a new key needs no line, and a key or value gone from the merge base is a `shrunk` finding, allowed only by its own `baseline-raise:` line.
 
 ## SAST (`sast`, assurance assessment 2026-11-27 step 2)
 
