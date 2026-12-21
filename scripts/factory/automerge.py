@@ -3,7 +3,8 @@
 Usage: automerge.py <pr.json>   where pr.json holds {pr, files, comments, reviewers, paused} (built by factory-automerge.yml)."""
 import json, re, sys
 
-MARKER = re.compile(r"^independent-review: pass ([0-9a-f]{12,40})\s*$")  # 12+ hex: a short prefix is brute-forceable
+MARKER = re.compile(r"^independent-review: pass ([0-9a-f]{12,40})\s*$")
+FAIL_MARKER = re.compile(r"^independent-review: fail ([0-9a-f]{12,40})\s*$")  # a reviewer's FAIL for a head; it beats any pass for that head  # 12+ hex: a short prefix is brute-forceable
 # Never auto-merged (DS-132 §4.6): prod flips (RB-062), legal text, secrets and roles, specs going to approved, baseline raises, Delete what-ifs.
 NEVER_PATHS = [
     (re.compile(r"(?i)(^|/)release\.json$|prod|RB-062"), "prod flip"),  # any segment containing prod, any extension
@@ -19,6 +20,10 @@ REMOVABLE = re.compile(r"(^docs/.*\.md$)|(\.test\.[a-z]+$)|(^|/)tests?/")  # del
 
 def marker_ok(comments, reviewers, head, author=None):  # author=None: the owner allows self-approval (FACTORY_ALLOW_SELF=1, decision 2026-12-20)
     """The marker counts only from a named reviewer login and only for the current head sha: a push voids it."""
+    for c in comments:
+        first = (c.get("body") or "").split("\n", 1)[0].strip()
+        f = FAIL_MARKER.match(first)
+        if f and c.get("user") in reviewers and head.startswith(f.group(1)): return False  # any named reviewer's FAIL on this head stops it
     for c in comments:
         first = (c.get("body") or "").split("\n", 1)[0].strip()
         m = MARKER.match(first)
