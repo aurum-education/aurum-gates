@@ -234,15 +234,17 @@ describe('bounded rerun of a transient signature', () => {
   const rerunOp = { op: 'rerun', run: 100, signature: 'Set up job:failure', workflowId: 7 };
   const harness = (attempts, later = attempts, failPost = false) => {
     const calls = [];
+    const paths = [];
     let listings = 0;
     const gh = async (path, o = {}) => {
       calls.push(`${o.method ?? 'GET'} ${path.split('?')[0]}`);
+      paths.push(path);
       if (o.method === 'POST' && failPost) throw new Error('403 Resource not accessible by integration');
       const seen = listings++ === 0 ? attempts : later;
       return { workflow_runs: seen.map((a) => ({ run_attempt: a })) };
     };
     const waits = [];
-    return { calls, waits, gh, sleep: async (ms) => waits.push(ms) };
+    return { calls, paths, waits, gh, sleep: async (ms) => waits.push(ms) };
   };
   it('reads the built-in signatures alone when there is no file', () => {
     assert.deepEqual([...readTransient(root())].sort(), ['Initialize containers:failure', 'Set up job:failure']);
@@ -250,6 +252,34 @@ describe('bounded rerun of a transient signature', () => {
   it('adds the rows of the file', () => {
     const set = readTransient(root([{ signature: 'Download artifact:failure', reason: 'artifact store 503s' }]));
     assert.equal(set.has('Download artifact:failure'), true);
+  });
+  it('accepts startup_failure and refuses cancelled, which the plan never classes as failed', () => {
+    assert.equal(
+      readTransient(root([{ signature: 'Set up job:startup_failure', reason: 'runner never starts' }])).size,
+      3,
+    );
+    assert.throws(() => readTransient(root([{ signature: 'Set up job:cancelled', reason: 'x' }])), /signature must be/);
+  });
+  it('plans no rerun for a file row on a release, deploy or ops workflow', () => {
+    const transient = readTransient(root([{ signature: 'Download artifact:failure', reason: 'artifact store 503s' }]));
+    const jobs = [
+      { name: 'unit', conclusion: 'failure', steps: [{ name: 'Download artifact', conclusion: 'failure' }] },
+    ];
+    for (const path of [
+      'release',
+      'deploy-web',
+      'ops-release',
+      'spasync',
+      'promote',
+      'rollback',
+      'failover-drill',
+      'keymaint',
+    ])
+      assert.equal(
+        ops({ run: run({ path: `.github/workflows/${path}.yml` }), jobs, transient }).some((o) => o.op === 'rerun'),
+        false,
+        path,
+      );
   });
   it('refuses a row with no reason, and a signature that is not step:conclusion', () => {
     assert.throws(() => readTransient(root([{ signature: 'Cache:failure', reason: ' ' }])), /needs a reason/);
@@ -304,20 +334,38 @@ describe('bounded rerun of a transient signature', () => {
     );
     assert.match(lines[0], /not made .*: 2 reruns of this workflow today/);
   });
-  it('refuses an op with no workflowId', async () => {
+  it('refuses an op with no workflowId and goes on to the next op', async () => {
     const h = harness([1]);
-    await assert.rejects(
-      applyOps({
-        gh: h.gh,
-        repo: REPO,
-        ops: [{ ...rerunOp, workflowId: undefined }],
-        now: NOW,
-        rerun: true,
-        sleep: h.sleep,
-      }),
-      /has no workflowId/,
-    );
+    const lines = await applyOps({
+      gh: h.gh,
+      repo: REPO,
+      ops: [
+        { ...rerunOp, workflowId: undefined },
+        { op: 'noop', issue: 5 },
+      ],
+      now: NOW,
+      rerun: true,
+      sleep: h.sleep,
+    });
     assert.deepEqual(h.calls, []);
+    assert.deepEqual(lines, [
+      'rerun of run 100 not made (Set up job:failure): the op has no workflowId',
+      '#5 already counts this run',
+    ]);
+  });
+  it('counts the reruns of the run own branch, so a PR branch is bounded too', async () => {
+    const h = harness([2, 2]);
+    const lines = await applyOps({
+      gh: h.gh,
+      repo: REPO,
+      ops: [{ ...rerunOp, branch: 'dependabot/x' }],
+      now: NOW,
+      rerun: true,
+      sleep: h.sleep,
+    });
+    assert.equal(h.calls.length, 1);
+    assert.match(lines[0], /2 reruns of this workflow today/);
+    assert.equal(h.paths[0].includes('branch=dependabot%2Fx'), true);
   });
   it('a refused POST fails loudly', async () => {
     const h = harness([1], [1], true);
@@ -340,7 +388,7 @@ describe('plan: the one rerun', () => {
     const r = ops({ run: run(), jobs: infra });
     assert.deepEqual(
       r.find((o) => o.op === 'rerun'),
-      { op: 'rerun', run: 100, signature: 'Set up job:failure', workflowId: 7 },
+      { op: 'rerun', run: 100, signature: 'Set up job:failure', workflowId: 7, branch: 'main' },
     );
   });
   it('never reruns a deploy, a second attempt, or a signature off the list', () => {
@@ -454,6 +502,17 @@ describe('readConfig and reportFailure', () => {
     const env = { GITHUB_TOKEN: 't', GITHUB_REPOSITORY: REPO, GITHUB_EVENT_PATH: event };
     const r = await withEnv(env, () => main(['report-failure'], { root, hunter: fake() }));
     assert.deepEqual([r.code, r.text], [0, 'report-failure: skip: pull-request']);
+  });
+  it('a broken quality/transient.json still files the red run, with rerun off, and the CLI exits 1', async () => {
+    const root = rootWith({ 'ci-red': { mode: 'report', rerun: true } });
+    writeFileSync(join(root, 'quality/transient.json'), '{ not json');
+    const event = join(root, 'event.json');
+    writeFileSync(event, JSON.stringify({ workflow_run: run() }));
+    const env = { GITHUB_TOKEN: 't', GITHUB_REPOSITORY: REPO, GITHUB_EVENT_PATH: event };
+    const r = await withEnv(env, () => main(['report-failure'], { root, hunter: fake() }));
+    assert.equal(r.code, 1);
+    assert.match(r.text, /would file/);
+    assert.match(r.text, /quality\/transient\.json is invalid, built-in signatures only, rerun off/);
   });
   it('the CLI needs its environment', async () => {
     const r = await withEnv({}, () => main(['report-failure'], { root: rootWith({}) }));

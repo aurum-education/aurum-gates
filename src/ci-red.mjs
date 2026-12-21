@@ -26,7 +26,7 @@ const SECURITY = /^(scan|osv|sast)/;
 /** Runner-infrastructure steps whose failure is transient: `<step name>:<conclusion>` (never message text). */
 export const TRANSIENT = new Set(['Set up job:failure', 'Initialize containers:failure']);
 const TRANSIENT_FILE = 'quality/transient.json';
-const SIGNATURE = /^[^:\n]{1,80}:(failure|timed_out|cancelled)$/;
+const SIGNATURE = new RegExp(`^[^:\\n]{1,80}:(${[...FAILED].join('|')})$`);
 export const RERUN_PER_DAY = 2; // reruns of one workflow within 24 hours, then the issue stands
 export const RERUN_BACKOFF_MS = [60_000, 300_000]; // wait before the first and the second rerun of a day
 
@@ -272,7 +272,7 @@ export function plan({
     } else {
       adds.push({ op: 'file', ...common, sev, runs: 1, since: run.created_at });
     }
-    if (rerun) ops.push({ op: 'rerun', run: run.id, signature, workflowId: run.workflow_id });
+    if (rerun) ops.push({ op: 'rerun', run: run.id, signature, workflowId: run.workflow_id, branch: run.head_branch });
   }
 
   // Mass failure: past five new fingerprints within the hour, one issue lists them (a registry or GitHub outage).
@@ -518,12 +518,15 @@ export async function applyOps({
           lines.push(`rerun of run ${o.run} not made (${o.signature}): the caller holds no actions: write`);
           break;
         }
-        if (!o.workflowId) throw new Error(`rerun of run ${o.run} has no workflowId: re-plan the run`);
+        if (!o.workflowId) {
+          lines.push(`rerun of run ${o.run} not made (${o.signature}): the op has no workflowId`);
+          break;
+        }
         // Reruns of this workflow in the last day: the run list shows run_attempt of each, so no state is kept.
         const today = async () => {
           const day = new Date(now - 864e5).toISOString();
           const list = await gh(
-            `/repos/${repo}/actions/workflows/${o.workflowId}/runs?branch=main&created=>=${day}&per_page=100`,
+            `/repos/${repo}/actions/workflows/${o.workflowId}/runs?branch=${encodeURIComponent(o.branch ?? 'main')}&created=>=${day}&per_page=100`,
           );
           return (list.workflow_runs ?? []).filter((r) => r.run_attempt > 1).length;
         };
