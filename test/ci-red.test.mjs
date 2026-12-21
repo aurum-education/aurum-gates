@@ -5,12 +5,22 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, it } from 'node:test';
 import { main } from '../src/cli.mjs';
-import { applyOps, fingerprint, plan, readConfig, reportFailure, severity, triage } from '../src/ci-red.mjs';
+import {
+  applyOps,
+  fingerprint,
+  plan,
+  readConfig,
+  readTransient,
+  reportFailure,
+  severity,
+  triage,
+} from '../src/ci-red.mjs';
 
 const NOW = new Date('2026-12-18T10:00:00Z');
 const REPO = 'o/web';
 const run = (extra = {}) => ({
   id: 100,
+  workflow_id: 7,
   name: 'pr',
   path: '.github/workflows/pr.yml',
   event: 'push',
@@ -214,13 +224,90 @@ describe('plan: close, reopen, flaky', () => {
   });
 });
 
+describe('bounded rerun of a transient signature', () => {
+  const NOW_MS = NOW.getTime();
+  const root = (rows) => {
+    const r = mkdtempSync(join(tmpdir(), 'trans-'));
+    mkdirSync(join(r, 'quality'));
+    if (rows !== undefined) writeFileSync(join(r, 'quality/transient.json'), JSON.stringify({ rows }));
+    return r;
+  };
+  const rerunOp = { op: 'rerun', run: 100, signature: 'Set up job:failure', workflowId: 7 };
+  const harness = (attempts) => {
+    const calls = [];
+    const gh = async (path, o = {}) => {
+      calls.push(`${o.method ?? 'GET'} ${path.split('?')[0]}`);
+      return { workflow_runs: attempts.map((a) => ({ run_attempt: a })) };
+    };
+    const waits = [];
+    return { calls, waits, gh, sleep: async (ms) => waits.push(ms) };
+  };
+  it('reads the built-in signatures alone when there is no file', () => {
+    assert.deepEqual([...readTransient(root())].sort(), ['Initialize containers:failure', 'Set up job:failure']);
+  });
+  it('adds the rows of the file', () => {
+    const set = readTransient(root([{ signature: 'Download artifact:failure', reason: 'artifact store 503s' }]));
+    assert.equal(set.has('Download artifact:failure'), true);
+  });
+  it('refuses a row with no reason, and a signature that is not step:conclusion', () => {
+    assert.throws(() => readTransient(root([{ signature: 'Cache:failure', reason: ' ' }])), /needs a reason/);
+    assert.throws(() => readTransient(root([{ signature: 'Cache', reason: 'x' }])), /signature must be/);
+  });
+  it('plans a rerun for a signature of the file and for no other', () => {
+    const jobs = [
+      { name: 'unit', conclusion: 'failure', steps: [{ name: 'Download artifact', conclusion: 'failure' }] },
+    ];
+    const transient = readTransient(root([{ signature: 'Download artifact:failure', reason: 'artifact store 503s' }]));
+    assert.equal(
+      ops({ run: run(), jobs, transient }).some((o) => o.op === 'rerun'),
+      true,
+    );
+    assert.equal(
+      ops({ run: run(), jobs }).some((o) => o.op === 'rerun'),
+      false,
+    );
+  });
+  it('reads the rerun flag, and refuses one that is not a boolean', () => {
+    const gates = (rerun) => {
+      const r = mkdtempSync(join(tmpdir(), 'cired-'));
+      mkdirSync(join(r, 'quality'));
+      writeFileSync(join(r, 'quality/gates.json'), JSON.stringify({ 'ci-red': { mode: 'file', rerun } }));
+      return r;
+    };
+    assert.equal(readConfig(gates(true)).rerun, true);
+    assert.throws(() => readConfig(gates('yes')), /rerun must be true or false/);
+  });
+  it('with rerun on, posts rerun-failed-jobs after a 60 s wait on the first of the day', async () => {
+    const h = harness([1]);
+    const lines = await applyOps({ gh: h.gh, repo: REPO, ops: [rerunOp], now: NOW, rerun: true, sleep: h.sleep });
+    assert.deepEqual(h.calls, [
+      `GET /repos/${REPO}/actions/workflows/7/runs`,
+      `POST /repos/${REPO}/actions/runs/100/rerun-failed-jobs`,
+    ]);
+    assert.deepEqual(h.waits, [60_000]);
+    assert.equal(lines[0], 'reran failed jobs of run 100 (Set up job:failure), rerun 1 of 2 today');
+  });
+  it('waits 300 s before the second rerun of the day', async () => {
+    const h = harness([1, 2]);
+    await applyOps({ gh: h.gh, repo: REPO, ops: [rerunOp], now: NOW, rerun: true, sleep: h.sleep });
+    assert.deepEqual(h.waits, [300_000]);
+  });
+  it('makes no third rerun in a day', async () => {
+    const h = harness([2, 2]);
+    const lines = await applyOps({ gh: h.gh, repo: REPO, ops: [rerunOp], now: NOW, rerun: true, sleep: h.sleep });
+    assert.deepEqual(h.calls, [`GET /repos/${REPO}/actions/workflows/7/runs`]);
+    assert.deepEqual(h.waits, []);
+    assert.match(lines[0], /not made .*: 2 reruns of this workflow today/);
+    assert.ok(NOW_MS > 0);
+  });
+});
 describe('plan: the one rerun', () => {
   const infra = [{ name: 'unit', conclusion: 'failure', steps: [{ name: 'Set up job', conclusion: 'failure' }] }];
   it('reruns once for an allow-listed runner signature on attempt 1', () => {
     const r = ops({ run: run(), jobs: infra });
     assert.deepEqual(
       r.find((o) => o.op === 'rerun'),
-      { op: 'rerun', run: 100, signature: 'Set up job:failure' },
+      { op: 'rerun', run: 100, signature: 'Set up job:failure', workflowId: 7 },
     );
   });
   it('never reruns a deploy, a second attempt, or a signature off the list', () => {
@@ -252,14 +339,15 @@ describe('readConfig and reportFailure', () => {
     return root;
   };
   it('defaults to report and reads mode and exclude', () => {
-    assert.deepEqual(readConfig(rootWith({})), { mode: 'report', exclude: [] });
+    assert.deepEqual(readConfig(rootWith({})), { mode: 'report', exclude: [], rerun: false });
     assert.deepEqual(readConfig(rootWith({ 'ci-red': { mode: 'report', exclude: ['nightly'] } })), {
       mode: 'report',
       exclude: ['nightly'],
+      rerun: false,
     });
   });
   it('a repo with no gates file is in report', () => {
-    assert.deepEqual(readConfig(mkdtempSync(join(tmpdir(), 'cired-'))), { mode: 'report', exclude: [] });
+    assert.deepEqual(readConfig(mkdtempSync(join(tmpdir(), 'cired-'))), { mode: 'report', exclude: [], rerun: false });
   });
   it('a dependabot pull_request_target run keeps its PR number', () => {
     const r = ops({
@@ -288,7 +376,7 @@ describe('readConfig and reportFailure', () => {
       gh: fake(calls),
       repo: REPO,
       event: { workflow_run: run({ workflow_id: 5 }) },
-      config: { mode: 'report', exclude: [] },
+      config: { mode: 'report', exclude: [], rerun: false },
       now: NOW,
     });
     assert.match(lines[0], /^would file web-pr-unit sev1/);
