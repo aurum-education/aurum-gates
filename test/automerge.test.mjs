@@ -37,6 +37,20 @@ describe('auto-merge marker', () => {
     ]);
     assert.deepEqual(r, { ok: false, reason: 'no marker from a named reviewer for this head' });
   });
+  it('a 7-hex fail stops it', () => {
+    const r = decide([
+      note('rev1', `independent-review: pass ${HEAD.slice(0, 12)}`),
+      note('rev2', `independent-review: fail ${HEAD.slice(0, 7)}`),
+    ]);
+    assert.equal(r.ok, false);
+  });
+  it('a pass posted after the fail for the same head does not clear it', () => {
+    const r = decide([
+      note('rev2', `independent-review: fail ${HEAD.slice(0, 7)}`),
+      note('rev1', `independent-review: pass ${HEAD.slice(0, 12)}`),
+    ]);
+    assert.equal(r.ok, false);
+  });
   it('a fail posted before the pass still stops it', () => {
     const r = decide([
       note('rev2', `independent-review: fail ${HEAD.slice(0, 12)}`),

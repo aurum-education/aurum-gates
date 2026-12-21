@@ -3,8 +3,9 @@
 Usage: automerge.py <pr.json>   where pr.json holds {pr, files, comments, reviewers, paused} (built by factory-automerge.yml)."""
 import json, re, sys
 
-MARKER = re.compile(r"^independent-review: pass ([0-9a-f]{12,40})\s*$")
-FAIL_MARKER = re.compile(r"^independent-review: fail ([0-9a-f]{12,40})\s*$")  # a reviewer's FAIL for a head; it beats any pass for that head  # 12+ hex: a short prefix is brute-forceable
+MARKER = re.compile(r"^independent-review: pass ([0-9a-f]{12,40})\s*$")  # 12+ hex: a short prefix is brute-forceable
+# A fail can only block, so a short prefix is safe (review files use 7 hex); a fail stands until the head changes, a later pass does not clear it.
+FAIL_MARKER = re.compile(r"^independent-review: fail ([0-9a-f]{7,40})\s*$")
 # Never auto-merged (DS-132 §4.6): prod flips (RB-062), legal text, secrets and roles, specs going to approved, baseline raises, Delete what-ifs.
 NEVER_PATHS = [
     (re.compile(r"(?i)(^|/)release\.json$|prod|RB-062"), "prod flip"),  # any segment containing prod, any extension
