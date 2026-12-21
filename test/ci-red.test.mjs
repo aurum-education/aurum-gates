@@ -225,7 +225,6 @@ describe('plan: close, reopen, flaky', () => {
 });
 
 describe('bounded rerun of a transient signature', () => {
-  const NOW_MS = NOW.getTime();
   const root = (rows) => {
     const r = mkdtempSync(join(tmpdir(), 'trans-'));
     mkdirSync(join(r, 'quality'));
@@ -233,11 +232,14 @@ describe('bounded rerun of a transient signature', () => {
     return r;
   };
   const rerunOp = { op: 'rerun', run: 100, signature: 'Set up job:failure', workflowId: 7 };
-  const harness = (attempts) => {
+  const harness = (attempts, later = attempts, failPost = false) => {
     const calls = [];
+    let listings = 0;
     const gh = async (path, o = {}) => {
       calls.push(`${o.method ?? 'GET'} ${path.split('?')[0]}`);
-      return { workflow_runs: attempts.map((a) => ({ run_attempt: a })) };
+      if (o.method === 'POST' && failPost) throw new Error('403 Resource not accessible by integration');
+      const seen = listings++ === 0 ? attempts : later;
+      return { workflow_runs: seen.map((a) => ({ run_attempt: a })) };
     };
     const waits = [];
     return { calls, waits, gh, sleep: async (ms) => waits.push(ms) };
@@ -282,6 +284,7 @@ describe('bounded rerun of a transient signature', () => {
     const lines = await applyOps({ gh: h.gh, repo: REPO, ops: [rerunOp], now: NOW, rerun: true, sleep: h.sleep });
     assert.deepEqual(h.calls, [
       `GET /repos/${REPO}/actions/workflows/7/runs`,
+      `GET /repos/${REPO}/actions/workflows/7/runs`,
       `POST /repos/${REPO}/actions/runs/100/rerun-failed-jobs`,
     ]);
     assert.deepEqual(h.waits, [60_000]);
@@ -292,13 +295,43 @@ describe('bounded rerun of a transient signature', () => {
     await applyOps({ gh: h.gh, repo: REPO, ops: [rerunOp], now: NOW, rerun: true, sleep: h.sleep });
     assert.deepEqual(h.waits, [300_000]);
   });
+  it('counts again after the wait and makes no rerun when another run took the last one', async () => {
+    const h = harness([1], [1, 2, 2]);
+    const lines = await applyOps({ gh: h.gh, repo: REPO, ops: [rerunOp], now: NOW, rerun: true, sleep: h.sleep });
+    assert.equal(
+      h.calls.some((c) => c.startsWith('POST')),
+      false,
+    );
+    assert.match(lines[0], /not made .*: 2 reruns of this workflow today/);
+  });
+  it('refuses an op with no workflowId', async () => {
+    const h = harness([1]);
+    await assert.rejects(
+      applyOps({
+        gh: h.gh,
+        repo: REPO,
+        ops: [{ ...rerunOp, workflowId: undefined }],
+        now: NOW,
+        rerun: true,
+        sleep: h.sleep,
+      }),
+      /has no workflowId/,
+    );
+    assert.deepEqual(h.calls, []);
+  });
+  it('a refused POST fails loudly', async () => {
+    const h = harness([1], [1], true);
+    await assert.rejects(
+      applyOps({ gh: h.gh, repo: REPO, ops: [rerunOp], now: NOW, rerun: true, sleep: h.sleep }),
+      /403 Resource not accessible/,
+    );
+  });
   it('makes no third rerun in a day', async () => {
     const h = harness([2, 2]);
     const lines = await applyOps({ gh: h.gh, repo: REPO, ops: [rerunOp], now: NOW, rerun: true, sleep: h.sleep });
     assert.deepEqual(h.calls, [`GET /repos/${REPO}/actions/workflows/7/runs`]);
     assert.deepEqual(h.waits, []);
     assert.match(lines[0], /not made .*: 2 reruns of this workflow today/);
-    assert.ok(NOW_MS > 0);
   });
 });
 describe('plan: the one rerun', () => {

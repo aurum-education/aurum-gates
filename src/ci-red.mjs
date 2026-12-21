@@ -518,17 +518,27 @@ export async function applyOps({
           lines.push(`rerun of run ${o.run} not made (${o.signature}): the caller holds no actions: write`);
           break;
         }
+        if (!o.workflowId) throw new Error(`rerun of run ${o.run} has no workflowId: re-plan the run`);
         // Reruns of this workflow in the last day: the run list shows run_attempt of each, so no state is kept.
-        const day = new Date(now - 864e5).toISOString();
-        const recent =
-          (await gh(`/repos/${repo}/actions/workflows/${o.workflowId}/runs?branch=main&created=>=${day}&per_page=100`))
-            .workflow_runs ?? [];
-        const done = recent.filter((r) => r.run_attempt > 1).length;
+        const today = async () => {
+          const day = new Date(now - 864e5).toISOString();
+          const list = await gh(
+            `/repos/${repo}/actions/workflows/${o.workflowId}/runs?branch=main&created=>=${day}&per_page=100`,
+          );
+          return (list.workflow_runs ?? []).filter((r) => r.run_attempt > 1).length;
+        };
+        const done = await today();
         if (done >= RERUN_PER_DAY) {
           lines.push(`rerun of run ${o.run} not made (${o.signature}): ${done} reruns of this workflow today`);
           break;
         }
         await sleep(RERUN_BACKOFF_MS[done]);
+        // Another report-failure run may have reran during the wait: count again before the POST.
+        const after = await today();
+        if (after >= RERUN_PER_DAY) {
+          lines.push(`rerun of run ${o.run} not made (${o.signature}): ${after} reruns of this workflow today`);
+          break;
+        }
         await gh(`/repos/${repo}/actions/runs/${o.run}/rerun-failed-jobs`, { method: 'POST' });
         lines.push(`reran failed jobs of run ${o.run} (${o.signature}), rerun ${done + 1} of ${RERUN_PER_DAY} today`);
         break;
