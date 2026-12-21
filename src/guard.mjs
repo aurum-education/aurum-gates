@@ -21,7 +21,7 @@ import { GATES_FILE, MODES, runGate } from './gate.mjs';
  * must give), and optionally `keys` (limits the comparison to the leaves it matches), `newFile: 'allowed'` (a file may
  * appear with no line; any other file may appear only in a PR that adds a gate to quality/gates.json),
  * `removal: true` (a deleted file is a finding), `growOnly: true` (the file is a list that only grows, such as the chaos
- * seeds of DS-134: a new key needs no line, a key or value gone from the merge base is a finding), `renames: true` (a moved source file carries its count: the first key
+ * seeds of DS-134: a new key needs no line, a key or value gone from the merge base, or the file itself, is a finding; every leaf is compared, `keys` is ignored), `renames: true` (a moved source file carries its count: the first key
  * of the file is a path), `keyLabel(key, { path, was, now, label })` (a label per key) and
  * `extra({ path, was, now, changed })` (more findings, each with its own `label`). `rules` adds failure messages.
  * `soft(finding, { base, head })` says a finding is reported, not failed. `check`'s `RULES` are the guard's own.
@@ -133,7 +133,7 @@ export function guard({ base, head, changed = [], renames = new Map(), config = 
 
   for (const file of base.keys()) {
     const watched = WATCHED.find((w) => w.match.test(file));
-    if (watched?.removal && !head.has(file))
+    if ((watched?.removal || watched?.growOnly) && !head.has(file))
       failures.push({
         label: watched.label(watched.match.exec(file)),
         where: file,

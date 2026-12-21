@@ -376,6 +376,12 @@ describe('a grow-only list (DS-134 chaos seeds)', () => {
     assert.deepEqual(grow(base, { walker: { 1: 'HOSTILE-4', 2: 'iso#9' } }), []);
   });
 
+  it('fails a deleted file, and passes a new one', () => {
+    const base = { [SEEDS]: { walker: { 1: 'HOSTILE-4' } } };
+    assert.deepEqual(found(base, {}, { config }), ['chaos-seeds: removed']);
+    assert.deepEqual(found({}, base, { config }), []);
+  });
+
   it('fails a key that is gone and a value that changed, each allowed by its own line', () => {
     const base = { walker: { 1: 'HOSTILE-4', 2: 'iso#9' } };
     assert.deepEqual(grow(base, { walker: { 1: 'HOSTILE-4' } }), ['chaos-seeds: shrunk']);
