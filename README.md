@@ -162,7 +162,7 @@ gate's mode in `quality/gates.json` (`"pr-evidence": { "mode": "report" }`). It 
 - The body starts with the two attribution lines, has one `type:` (`fix | feature | refactor | docs | chore | log`) and a
   `step:` line (a `log` needs no step); a `fix` has `regression-test: <path>::<test name>` naming a file the diff changes, or
   `none — <reason>`.
-- A PR comment from the owner's account (OWNER or MEMBER, or any login with write or admin permission, since the Actions token can see an org member as another association; the job log has a `note:` per marker with the association it saw and any refused permission call) whose first line is `independent-review: pass <full sha>` is a marker. A named reviewer's `independent-review: fail <sha>` (7 to 40 hex) for the head stops arming; it stands until a push changes the head, and a later pass for the same head does not clear it. It counts
+- A PR comment from the owner's account (OWNER or MEMBER, or any login with write or admin permission, since the Actions token can see an org member as another association; the job log has a `note:` per marker with the association it saw and any refused permission call) whose first line is `independent-review: pass <full sha>` is a marker. It counts
   when the diff of that SHA, Markdown files left out, has the same `git patch-id --stable` as the head's: a rebase keeps it,
   a code change drops it, a Markdown-only change keeps it. A later `fail` for the same code fails the status.
 - `quality/visible-paths.json` (a list of globs) names the paths a person sees; a diff touching one also needs
