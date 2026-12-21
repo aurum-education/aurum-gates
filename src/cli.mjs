@@ -96,19 +96,30 @@ export async function main(argv, { root = process.cwd(), gates = GATES, hunter, 
     if (!token || !repo || !eventPath)
       return broken('report-failure needs GITHUB_TOKEN, GITHUB_REPOSITORY and GITHUB_EVENT_PATH');
     try {
+      // A broken table must not stop the one job that files "CI is red": the filer runs on the built-in set, rerun off.
+      let tableError;
+      let transient;
+      try {
+        transient = readTransient(root);
+      } catch (error) {
+        tableError = error.message;
+      }
+      const config = readConfig(root);
       const { lines } = await reportFailure({
         gh: hunter ?? githubApi(token),
         repo,
         event: JSON.parse(readFileSync(eventPath, 'utf8')),
-        config: { ...readConfig(root), transient: readTransient(root) },
+        config: tableError ? { ...config, rerun: false } : { ...config, transient },
       });
+      if (tableError)
+        lines.push(`quality/transient.json is invalid, built-in signatures only, rerun off: ${tableError}`);
       const text = lines.map((l) => `report-failure: ${l}`).join('\n');
       if (process.env.GITHUB_STEP_SUMMARY)
         appendFileSync(
           process.env.GITHUB_STEP_SUMMARY,
           `### report-failure\n${lines.map((l) => `- ${l}`).join('\n')}\n`,
         );
-      return { code: 0, summary: text, text };
+      return { code: tableError ? 1 : 0, summary: text, text };
     } catch (error) {
       return broken(`report-failure: ${error.message}`);
     }
