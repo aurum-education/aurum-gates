@@ -357,3 +357,36 @@ describe('the CLI against a git repository', () => {
     write(BASELINE, { 'src/old.ts': { dup: 5 } });
   });
 });
+
+describe('a grow-only list (DS-134 chaos seeds)', () => {
+  const SEEDS = 'quality/chaos-seeds.json';
+  const config = {
+    roots: ['quality'],
+    watched: [
+      { match: /^quality\/chaos-seeds\.json$/, label: () => 'chaos-seeds', growOnly: true, newFile: 'allowed' },
+    ],
+    rules: {},
+    soft: () => false,
+  };
+  const grow = (base, head) => found({ [SEEDS]: base }, { [SEEDS]: head }, { config });
+
+  it('passes a new key and an equal file', () => {
+    const base = { walker: { 1: 'HOSTILE-4' } };
+    assert.deepEqual(grow(base, base), []);
+    assert.deepEqual(grow(base, { walker: { 1: 'HOSTILE-4', 2: 'iso#9' } }), []);
+  });
+
+  it('fails a deleted file, and passes a new one', () => {
+    const base = { [SEEDS]: { walker: { 1: 'HOSTILE-4' } } };
+    assert.deepEqual(found(base, {}, { config }), ['chaos-seeds: removed']);
+    assert.deepEqual(found({}, base, { config }), []);
+  });
+
+  it('fails a key that is gone and a value that changed, each allowed by its own line', () => {
+    const base = { walker: { 1: 'HOSTILE-4', 2: 'iso#9' } };
+    assert.deepEqual(grow(base, { walker: { 1: 'HOSTILE-4' } }), ['chaos-seeds: shrunk']);
+    assert.deepEqual(grow(base, { walker: { 1: 'HOSTILE-4', 2: 'other' } }), ['chaos-seeds: shrunk']);
+    const failures = guard({ base: files({ [SEEDS]: base }), head: files({ [SEEDS]: {} }), config });
+    assert.deepEqual(unallowed(failures, 'baseline-raise: chaos-seeds — the walker was rewritten'), []);
+  });
+});

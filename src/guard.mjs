@@ -20,7 +20,8 @@ import { GATES_FILE, MODES, runGate } from './gate.mjs';
  * `watched` lists what each file is: `match` (a regexp on the path), `label` (match → the gate name the allowance line
  * must give), and optionally `keys` (limits the comparison to the leaves it matches), `newFile: 'allowed'` (a file may
  * appear with no line; any other file may appear only in a PR that adds a gate to quality/gates.json),
- * `removal: true` (a deleted file is a finding), `renames: true` (a moved source file carries its count: the first key
+ * `removal: true` (a deleted file is a finding), `growOnly: true` (the file is a list that only grows, such as the chaos
+ * seeds of DS-134: a new key needs no line, a key or value gone from the merge base, or the file itself, is a finding; every leaf is compared, `keys` is ignored), `renames: true` (a moved source file carries its count: the first key
  * of the file is a path), `keyLabel(key, { path, was, now, label })` (a label per key) and
  * `extra({ path, was, now, changed })` (more findings, each with its own `label`). `rules` adds failure messages.
  * `soft(finding, { base, head })` says a finding is reported, not failed. `check`'s `RULES` are the guard's own.
@@ -54,6 +55,10 @@ export const RULES = {
   removed: {
     why: 'a removed file or entry takes its findings out of the ratchet. DS-059 §4.1.',
     fix: 'keep it, or name the cause in the allowance line.',
+  },
+  shrunk: {
+    why: 'a grow-only list keeps every entry the merge base has: a seed that found a bug is its regression test. DS-134 §4.4.0.',
+    fix: 'keep the entry, or name the cause in the allowance line.',
   },
   'config-changed': {
     why: 'the --config module decides what the guard watches and what it only reports, so a PR that edits it could silence the guard. DS-059 §4.1.',
@@ -128,7 +133,7 @@ export function guard({ base, head, changed = [], renames = new Map(), config = 
 
   for (const file of base.keys()) {
     const watched = WATCHED.find((w) => w.match.test(file));
-    if (watched?.removal && !head.has(file))
+    if ((watched?.removal || watched?.growOnly) && !head.has(file))
       failures.push({
         label: watched.label(watched.match.exec(file)),
         where: file,
@@ -150,6 +155,17 @@ export function guard({ base, head, changed = [], renames = new Map(), config = 
     let was = leaves(file, parse(base, file));
     if (watched.renames) was = carryRenames(was, renames);
     const context = { path: file, was, now, changed, label };
+    if (watched.growOnly) {
+      for (const [key, value] of was)
+        if (!now.has(key) || now.get(key) !== value)
+          failures.push({
+            label: watched.keyLabel?.(key, context) ?? label,
+            where: `${file} ${key}`,
+            rule: 'shrunk',
+            detail: now.has(key) ? 'The value differs from the merge base' : 'The merge base has this key',
+          });
+      continue;
+    }
     for (const [key, value] of now) {
       if (watched.keys && !watched.keys.test(key)) continue;
       const where = `${file} ${key}`;
