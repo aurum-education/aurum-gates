@@ -8,12 +8,15 @@ on:
   workflow_run:
     workflows: ['*']
     types: [completed]
+  issues:
+    types: [labeled]
 permissions: {}
 jobs:
   report:
-    uses: aurum-education/aurum-gates/.github/workflows/report-failure.yml@v1.20.2
+    uses: aurum-education/aurum-gates/.github/workflows/report-failure.yml@v1.25.0
     with:
-      tag: v1.20.2
+      tag: v1.25.0
+    secrets: inherit
     permissions:
       actions: read
       checks: read
