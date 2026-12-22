@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import { describe, it } from 'node:test';
 import { main } from '../src/cli.mjs';
 import {
+  DEPENDABOT,
   applyOps,
   fingerprint,
   plan,
@@ -677,6 +678,28 @@ describe('report-failure workflow permissions', () => {
     const want = ['actions:read', 'checks:read', 'contents:read', 'issues:write'];
     assert.deepEqual(perms('.github/workflows/report-failure.yml', '      '), want);
     assert.deepEqual(perms('templates/report-failure-caller.yml', '      '), want);
+  });
+});
+
+describe('the hosted job starts only for a run `triage` can report', () => {
+  // A started hosted job costs a whole minute however short it is; a skipped one costs nothing. The job's `if` carries
+  // the cheap part of `triage`: main, or a dependabot pull request.
+  const jobIf = () => {
+    const text = readFileSync('.github/workflows/report-failure.yml', 'utf8');
+    const start = text.indexOf('  report:\n');
+    return text.slice(start, text.indexOf('    runs-on:', start));
+  };
+  it('names main, both pull request events and the dependabot login', () => {
+    const cond = jobIf();
+    assert.ok(cond.includes("github.event.workflow_run.head_branch == 'main'"));
+    assert.ok(cond.includes('["pull_request","pull_request_target"]'));
+    assert.ok(cond.includes(`github.event.workflow_run.actor.login == '${DEPENDABOT}'`));
+  });
+  it('agrees with triage on who is skipped', () => {
+    assert.equal(triage(run({ event: 'pull_request', actor: { login: 'a-person' } })).skip, 'pull-request');
+    assert.equal(triage(run({ event: 'push', head_branch: 'feature' })).skip, 'not-main');
+    assert.equal(triage(run({ event: 'pull_request', actor: { login: DEPENDABOT } })).skip, undefined);
+    assert.equal(triage(run({ event: 'push', head_branch: 'main' })).skip, undefined);
   });
 });
 
