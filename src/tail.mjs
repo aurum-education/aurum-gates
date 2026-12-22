@@ -21,7 +21,6 @@ const LINE_PATTERNS = [
   /[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/, // email
   /\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]*/, // JWT
   /\b[0-9a-f]{32,}\b/i, // long hex
-  /[A-Za-z0-9+/_-]{60,}={0,2}/, // long base64 or base64url
   /\b(?:sk|pk|rk)-[A-Za-z0-9_-]{10,}/, // API keys with a prefix
   /\bxox[abprs]-[A-Za-z0-9-]{10,}/, // Slack
   /\b(?:AKIA|ASIA)[A-Z0-9]{12,}/, // AWS
@@ -31,12 +30,19 @@ const LINE_PATTERNS = [
 const FIELD_LINE =
   /^(Last run|Last red|Red since|Red runs|Head sha|Failed job|Failed steps|Annotations|Status|Signature|Tail):/i;
 
+// A long run of base64 or base64url characters that mixes upper, lower and digits and is not mostly path slashes:
+// a stack frame or a `FAIL path > name` line is long too, and the tail exists to show those.
+const BLOB = /[A-Za-z0-9+/_-]{60,}={0,2}/g;
+const looksLikeSecret = (run) =>
+  /[A-Z]/.test(run) && /[a-z]/.test(run) && /\d/.test(run) && (run.match(/\//g) ?? []).length < run.length / 10;
+const hasBlob = (line) => (line.match(BLOB) ?? []).some(looksLikeSecret);
+
 /** Redacts a whole step log: a PEM block disappears in full, any line matching a pattern becomes `[redacted]`. */
 export function redact(log) {
   const text = String(log).replace(ANSI, '').replace(PEM, '[redacted]');
   return text
     .split(/\r?\n/)
-    .map((l) => (LINE_PATTERNS.some((rx) => rx.test(l)) ? '[redacted]' : l))
+    .map((l) => (LINE_PATTERNS.some((rx) => rx.test(l)) || hasBlob(l) ? '[redacted]' : l))
     .join('\n');
 }
 

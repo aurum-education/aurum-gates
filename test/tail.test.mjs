@@ -26,6 +26,14 @@ describe('redact: passing fixtures and allowances', () => {
   it('keeps an ordinary assertion line', () => assert.equal(redact('expected 3 to equal 4'), 'expected 3 to equal 4'));
   it('keeps a 40-char sha in prose below the hex floor of 32? no: a 40-hex sha is redacted', () =>
     assert.equal(redact('abcdef1234567890abcdef1234567890abcdef12'), R));
+  it('keeps a long stack frame and a FAIL path line', () => {
+    const frame =
+      '    at Object.<anonymous> (/home/runner/work/aurum-web/aurum-web/apps/teacher/src/routes/classes/ClassRosterPage.test.tsx:123:45)';
+    const fail =
+      'FAIL apps/teacher/src/routes/classes/ClassRosterPage.test.tsx > roster > shows the join code for a teacher';
+    assert.equal(redact(frame), frame);
+    assert.equal(redact(fail), fail);
+  });
   it('keeps a short 7-hex sha', () => assert.equal(redact('at 53113b3'), 'at 53113b3'));
   it('strips ANSI colour', () => assert.equal(redact('\u001b[31mFAIL\u001b[0m x'), 'FAIL x'));
   it('removes a whole PEM block, base64 body included, and leaves surrounding lines', () => {
