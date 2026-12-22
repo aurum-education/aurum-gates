@@ -3,8 +3,8 @@ run-name: CI · Report failure · ${{ github.event.workflow_run.name }}
 
 # PLAN-self-healing-ci, step A. Reusable: a repo's thin caller (templates/report-failure-caller.yml) runs it on
 # `workflow_run: completed`. In gate mode `report` (quality/gates.json, gate `ci-red`) it logs what it would file and
-# writes nothing; in `file` it files, edits and closes the issues. It reads run metadata through the Actions API and never a log, so test
-# output with item text or names stays out (workspace non-negotiable 2). Hosted slim runner: it needs no Docker and
+# writes nothing; in `file` it files, edits and closes the issues. It reads run metadata through the Actions API; the log of a failed job is read only for a workflow named in
+# `ci-red.tailOn` and only its redacted last lines reach the issue (DS-133 §4.4a; workspace non-negotiable 2). Hosted slim runner: it needs no Docker and
 # must stay off the CI pool (the aurum-site runner test).
 on:
   workflow_call:
@@ -30,7 +30,9 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          sparse-checkout: quality/gates.json
+          sparse-checkout: |
+            quality/gates.json
+            .github/workflows
           sparse-checkout-cone-mode: false
           persist-credentials: false
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0

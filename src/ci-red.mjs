@@ -3,9 +3,10 @@
 // written; in mode `file` it applies them (`applyOps`). Reads run metadata only: never a commit message, PR title, branch name or log text
 // (workspace non-negotiable 2). Counts, IDs, job and step names and run links.
 import { createHash } from 'node:crypto';
-import { existsSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { GATES_FILE, readJson } from './gate.mjs';
+import { TAIL_END, TAIL_NEVER, TAIL_NEVER_YAML, head, tailOf } from './tail.mjs';
 
 export const GATE = 'ci-red';
 export const CI_MODES = ['off', 'report', 'file'];
@@ -72,17 +73,30 @@ export function readTransient(root) {
 
 /** The mode and exclude list from `quality/gates.json`. A repo with no `ci-red` entry is in report. */
 export function readConfig(root) {
-  if (!existsSync(join(root, GATES_FILE))) return { mode: 'report', exclude: [], rerun: false };
+  if (!existsSync(join(root, GATES_FILE))) return { mode: 'report', exclude: [], rerun: false, tailOn: [] };
   const gates = readJson(root, GATES_FILE);
   const entry = gates?.[GATE];
-  if (entry === undefined) return { mode: 'report', exclude: [], rerun: false };
+  if (entry === undefined) return { mode: 'report', exclude: [], rerun: false, tailOn: [] };
   if (!CI_MODES.includes(entry.mode)) throw new Error(`gate "${GATE}" mode must be one of ${CI_MODES.join(', ')}`);
   const exclude = entry.exclude ?? [];
   if (!Array.isArray(exclude) || exclude.some((n) => typeof n !== 'string'))
     throw new Error(`gate "${GATE}" exclude must be a list of workflow file names`);
   if (entry.rerun !== undefined && typeof entry.rerun !== 'boolean')
     throw new Error(`gate "${GATE}" rerun must be true or false`);
-  return { mode: entry.mode, exclude, rerun: entry.rerun === true };
+  const tailOn = entry.tailOn ?? [];
+  if (!Array.isArray(tailOn) || tailOn.some((n) => typeof n !== 'string'))
+    throw new Error(`gate "${GATE}" tailOn must be a list of workflow file names`);
+  const never = tailOn.find((n) => TAIL_NEVER.test(n));
+  if (never) throw new Error(`gate "${GATE}" tailOn cannot name ${never}: it touches a deployed environment`);
+  for (const name of tailOn) {
+    const file = join(root, '.github/workflows', `${name}.yml`);
+    // Fail closed: a name with no readable workflow file, or one with an OIDC token or an environment, is refused.
+    if (!/^[a-z0-9._-]+$/i.test(name) || !existsSync(file))
+      throw new Error(`gate "${GATE}" tailOn cannot name ${name}: no such workflow file`);
+    if (TAIL_NEVER_YAML.test(readFileSync(file, 'utf8')))
+      throw new Error(`gate "${GATE}" tailOn cannot name ${name}: it has id-token or an environment`);
+  }
+  return { mode: entry.mode, exclude, rerun: entry.rerun === true, tailOn };
 }
 
 // `name` of a run is its run-name (it carries the sha), so a workflow is told by its file: `nightly.yml` is `nightly`.
@@ -117,11 +131,25 @@ const rank = { sev1: 1, sev2: 2, sev3: 3 };
 /** A sha-parent issue takes the highest severity of its members. */
 export const highest = (sevs) => sevs.reduce((a, b) => (rank[b] < rank[a] ? b : a));
 
-const field = (text, name) => new RegExp(`^${name}: (.+)$`, 'm').exec(text ?? '')?.[1];
+const field = (text, name) => new RegExp(`^${name}: (.+)$`, 'm').exec(head(text))?.[1];
 const labelsOf = (i) => (i.labels ?? []).map((l) => (typeof l === 'string' ? l : l.name));
 
-export function bodyOf({ fp, since, last, runs, run, sha, job, steps, annotations, status, signature, extra = [] }) {
-  return [
+export function bodyOf({
+  fp,
+  since,
+  last,
+  runs,
+  run,
+  sha,
+  job,
+  steps,
+  annotations,
+  status,
+  signature,
+  extra = [],
+  tail,
+}) {
+  const lines = [
     marker(fp),
     `Red since: ${since}`,
     `Last red: ${last}`,
@@ -134,7 +162,10 @@ export function bodyOf({ fp, since, last, runs, run, sha, job, steps, annotation
     ...(signature ? [`<!-- signature: ${signature} -->`] : []),
     ...extra,
     `Status: ${status}`,
-  ].join('\n');
+  ];
+  // The tail comes after a terminator every parser stops at (head in tail.mjs).
+  if (tail) lines.push(TAIL_END, 'Tail:', tail);
+  return lines.join('\n');
 }
 
 const failedSteps = (job) => (job.steps ?? []).filter((s) => FAILED.has(s.conclusion)).map((s) => s.name);
@@ -160,6 +191,7 @@ export function plan({
   prStates = {},
   exclude = [],
   transient = TRANSIENT,
+  tailOn = [],
   now,
 }) {
   const verdict = triage(run, exclude);
@@ -230,6 +262,7 @@ export function plan({
       annotations: job.annotations ?? 0,
       run: run.html_url,
       sha,
+      tailJob: tailOn.includes(base(run.path)) && job.id ? job.id : undefined,
     };
     const redSince = found ? (field(found.body, 'Red since') ?? run.created_at) : run.created_at;
     const sev =
@@ -244,7 +277,7 @@ export function plan({
       }
       // Only a runner-infrastructure signature asks for a resilience PR: a real failing step is fixed, never retried.
       const again =
-        signature && transient.has(signature) && (found.body ?? '').includes(`<!-- signature: ${signature} -->`);
+        signature && transient.has(signature) && head(found.body).includes(`<!-- signature: ${signature} -->`);
       ops.push({
         op: 'update',
         issue: found.number,
@@ -342,6 +375,7 @@ const SEVS = ['sev1', 'sev2', 'sev3'];
 const titleOf = (o) => `CI red: ${o.workflow} / ${o.job}`.slice(0, 120);
 const issueBody = (o, extra) =>
   bodyOf({
+    tail: o.tail,
     fp: o.fp,
     since: o.since,
     last: o.last,
@@ -390,8 +424,18 @@ export async function applyOps({
 }) {
   const stamp = now.toISOString();
   const lines = [];
+  // The tail is read only for an op that carries a tailJob (workflow named in tailOn); no log, no tail, never an error.
+  const withTail = async (o) => {
+    if (!o.tailJob) return o;
+    try {
+      return { ...o, tail: tailOf(await gh(`/repos/${repo}/actions/jobs/${o.tailJob}/logs`, { raw: true })) };
+    } catch {
+      return { ...o, tail: '[no tail: log unavailable]' };
+    }
+  };
   const bodyOfIssue = (n) => issues.find((i) => i.number === n)?.body ?? '';
-  for (const o of ops) {
+  for (const op of ops) {
+    const o = op.tailJob ? await withTail(op) : op;
     switch (o.op) {
       case 'file': {
         const made = await gh(`/repos/${repo}/issues`, {
@@ -452,7 +496,10 @@ export async function applyOps({
           break;
         }
         const nights = Number(field(text, 'Green nights') ?? 0) + 1;
-        const body = `${text.replace(/^(Green nights|Last green run): .*\n?/gm, '').trimEnd()}\nGreen nights: ${nights}\nLast green run: ${o.run}`;
+        const rest = text.slice(head(text).length);
+        const body = `${head(text)
+          .replace(/^(Green nights|Last green run): .*\n?/gm, '')
+          .trimEnd()}\nGreen nights: ${nights}\nLast green run: ${o.run}${rest}`;
         const done = nights >= GREEN_TO_CLOSE;
         await gh(`/repos/${repo}/issues/${o.issue}`, {
           method: 'PATCH',
