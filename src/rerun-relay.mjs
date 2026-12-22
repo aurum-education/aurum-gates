@@ -40,6 +40,7 @@ export async function relay({ gh, ghRerun, repo, event, now = new Date(), sleep,
     const repoInfo = await gh(`/repos/${repo}`);
     if (run.head_branch !== repoInfo.default_branch) refuse('the run is not on the default branch');
     if (NO_RERUN.test(base(run.path))) refuse('this workflow is never rerun');
+    if (run.run_attempt > 1) refuse('this run was already rerun');
     const jobs = (await gh(`/repos/${repo}/actions/runs/${run.id}/jobs?per_page=100&filter=latest`)).jobs ?? [];
     const failed = jobs.filter((j) => FAILED.has(j.conclusion));
     if (!failed.some((j) => fingerprint({ repo, workflow: base(run.path), job: j.name }) === fp))

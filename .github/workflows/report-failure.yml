@@ -49,6 +49,7 @@ jobs:
           TAG: ${{ inputs.tag }}
         run: npx --yes "https://codeload.github.com/aurum-education/aurum-gates/tar.gz/refs/tags/$TAG" report-failure
 
+  # Not live until the caller template gains `issues: [labeled]` and `secrets: inherit` (callers change only after this tag, DS-133 §4.4a).
   # A label `rerun-requested` on a ci-red issue asks for one bounded rerun (DS-133 §4.4a). Issue writes use the caller's
   # token; only the rerun POST uses the factory App token, minted here. One run per issue at a time.
   relay:

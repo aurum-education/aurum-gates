@@ -128,6 +128,33 @@ describe('rerun relay', () => {
     await go(rel);
     refused(rel, 'this workflow is never rerun');
   });
+  it('refuses a run that was already rerun', async () => {
+    const w = world({
+      run: {
+        id: 100,
+        conclusion: 'failure',
+        head_branch: 'main',
+        path: '.github/workflows/pr.yml',
+        workflow_id: 7,
+        run_attempt: 2,
+      },
+    });
+    await go(w);
+    refused(w, 'this run was already rerun');
+  });
+  it('waits with the real default sleep when none is injected', async () => {
+    const w = world({ attempts: [] });
+    const real = globalThis.setTimeout;
+    const waits = [];
+    globalThis.setTimeout = (fn, ms) => real(fn, (waits.push(ms), 0));
+    try {
+      await relay({ gh: w.gh, ghRerun: w.ghRerun, repo: REPO, event: event(), now: NOW, enabled: true });
+    } finally {
+      globalThis.setTimeout = real;
+    }
+    assert.deepEqual(waits, [60_000]);
+    assert.equal(w.posts.length, 1);
+  });
   it('refuses the third request of a day', async () => {
     const w = world({ attempts: [2, 2] });
     await go(w);

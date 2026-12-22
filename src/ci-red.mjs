@@ -418,7 +418,9 @@ async function listOpen(gh, repo, label) {
  * day per workflow on the run's own branch, counted from the run list's `run_attempt` before and after the wait, 60 s then
  * 300 s. `ghRerun` carries the credential of the POST when it differs from the one that reads.
  */
-export async function rerunBounded({ gh, ghRerun = gh, repo, o, now, sleep }) {
+export const defaultSleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+export async function rerunBounded({ gh, ghRerun = gh, repo, o, now, sleep = defaultSleep }) {
   const today = async () => {
     const day = new Date(now - 864e5).toISOString();
     const list = await gh(
@@ -435,15 +437,7 @@ export async function rerunBounded({ gh, ghRerun = gh, repo, o, now, sleep }) {
   return { made: true, n: done + 1 };
 }
 
-export async function applyOps({
-  gh,
-  repo,
-  ops,
-  issues = [],
-  now,
-  rerun = false,
-  sleep = (ms) => new Promise((r) => setTimeout(r, ms)),
-}) {
+export async function applyOps({ gh, repo, ops, issues = [], now, rerun = false, sleep = defaultSleep }) {
   const stamp = now.toISOString();
   const lines = [];
   // The tail is read only for an op that carries a tailJob (workflow named in tailOn); no log, no tail, never an error.
