@@ -23,8 +23,16 @@ permissions: {}
 
 jobs:
   report:
-    # The reporter's own runs never come back through here (loop exclusion); the CLI repeats the check by name.
-    if: ${{ github.event_name == 'workflow_run' && !startsWith(github.event.workflow_run.name, 'CI · Report failure') }}
+    # The reporter's own runs never come back through here (loop exclusion); the CLI repeats the check by name. Only a run of
+    # main or of a dependabot PR is ever reported (`triage` in src/ci-red.mjs), so every other run is skipped here: a
+    # skipped job is not billed, and a started one costs a whole hosted minute however short it is.
+    if: >-
+      ${{ github.event_name == 'workflow_run'
+      && !startsWith(github.event.workflow_run.name, 'CI · Report failure')
+      && ((contains(fromJSON('["pull_request","pull_request_target"]'), github.event.workflow_run.event)
+      && github.event.workflow_run.actor.login == 'dependabot[bot]')
+      || (!contains(fromJSON('["pull_request","pull_request_target"]'), github.event.workflow_run.event)
+      && github.event.workflow_run.head_branch == 'main')) }}
     runs-on: ubuntu-slim # ADR-0108: no Docker, 1 vCPU, short
     timeout-minutes: 10
     permissions:
