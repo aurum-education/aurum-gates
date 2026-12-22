@@ -14,12 +14,17 @@ on:
         required: true
         type: string
 
+    secrets:
+      FACTORY_APP_KEY:
+        description: 'The factory App key; the rerun relay mints its short-lived token from it (DS-133 §4.4a). Without it a request is refused, nothing else changes'
+        required: false
+
 permissions: {}
 
 jobs:
   report:
     # The reporter's own runs never come back through here (loop exclusion); the CLI repeats the check by name.
-    if: ${{ !startsWith(github.event.workflow_run.name, 'CI · Report failure') }}
+    if: ${{ github.event_name == 'workflow_run' && !startsWith(github.event.workflow_run.name, 'CI · Report failure') }}
     runs-on: ubuntu-slim # ADR-0108: no Docker, 1 vCPU, short
     timeout-minutes: 10
     permissions:
@@ -43,3 +48,39 @@ jobs:
           GITHUB_TOKEN: ${{ github.token }}
           TAG: ${{ inputs.tag }}
         run: npx --yes "https://codeload.github.com/aurum-education/aurum-gates/tar.gz/refs/tags/$TAG" report-failure
+
+  # A label `rerun-requested` on a ci-red issue asks for one bounded rerun (DS-133 §4.4a). Issue writes use the caller's
+  # token; only the rerun POST uses the factory App token, minted here. One run per issue at a time.
+  relay:
+    if: ${{ github.event_name == 'issues' && github.event.label.name == 'rerun-requested' }}
+    concurrency:
+      group: rerun-relay-${{ github.event.issue.number }}
+      cancel-in-progress: false
+    runs-on: ubuntu-slim
+    timeout-minutes: 10
+    permissions:
+      issues: write
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          sparse-checkout: quality/gates.json
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+      - name: Mint the factory App token
+        id: app
+        continue-on-error: true # no App yet: the relay refuses with a fixed phrase and the label is still removed
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          app-id: ${{ vars.FACTORY_APP_ID }}
+          private-key: ${{ secrets.FACTORY_APP_KEY }}
+          permission-actions: write
+      - name: Rerun relay
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          RERUN_TOKEN: ${{ steps.app.outputs.token }}
+          TAG: ${{ inputs.tag }}
+        run: npx --yes "https://codeload.github.com/aurum-education/aurum-gates/tar.gz/refs/tags/$TAG" rerun-relay

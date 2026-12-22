@@ -664,10 +664,15 @@ describe('readConfig and reportFailure', () => {
 
 describe('report-failure workflow permissions', () => {
   // The annotation count reads a check run, which needs `checks: read`; a caller cannot grant a called workflow more than it holds (1.19.2).
+  // The relay job of the reusable workflow asks for issues: write and contents: read, both already in the set.
   const perms = (file, indent) =>
-    [...readFileSync(file, 'utf8').matchAll(new RegExp(`^${indent}(\\w+(?:-\\w+)*): (read|write)`, 'gm'))]
-      .map((m) => `${m[1]}:${m[2]}`)
-      .sort();
+    [
+      ...new Set(
+        [...readFileSync(file, 'utf8').matchAll(new RegExp(`^${indent}(\\w+(?:-\\w+)*): (read|write)`, 'gm'))].map(
+          (m) => `${m[1]}:${m[2]}`,
+        ),
+      ),
+    ].sort();
   it('the caller template grants what the reusable workflow job asks for', () => {
     const want = ['actions:read', 'checks:read', 'contents:read', 'issues:write'];
     assert.deepEqual(perms('.github/workflows/report-failure.yml', '      '), want);

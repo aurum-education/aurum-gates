@@ -21,7 +21,7 @@ export const MASS_AFTER = 5; // more than this many new fingerprints in one hour
 export const CAP_PER_HOUR = 10;
 const HOUR = 36e5;
 // Release, deploy and ops runs are never rerun: a half-applied deploy is not idempotent.
-const NO_RERUN = /^(release|deploy|spasync|ops-|promote|rollback|failover|keymaint)/;
+export const NO_RERUN = /^(release|deploy|spasync|ops-|promote|rollback|failover|keymaint)/;
 const DEPLOY = /^(release|deploy|spasync|ops-)/;
 const SECURITY = /^(scan|osv|sast)/;
 /** Runner-infrastructure steps whose failure is transient: `<step name>:<conclusion>` (never message text). */
@@ -37,7 +37,7 @@ const slug = (s) =>
     .toLowerCase()
     .replace(/[^a-z0-9]+/g, '-')
     .replace(/^-+|-+$/g, '');
-const base = (path = '') =>
+export const base = (path = '') =>
   path
     .split('/')
     .pop()
@@ -413,6 +413,28 @@ async function listOpen(gh, repo, label) {
  * Writes what `plan` asked for (mode `file`) and returns one log line per op. `issues` is what the plan read, for the
  * body of an issue it edits. The one rerun is not made here: it needs `actions: write`, which the caller does not hold.
  */
+/**
+ * The bounded rerun of one run, shared by the transient rerun and the label relay (DS-133 §4.4, §4.4a): at most two a
+ * day per workflow on the run's own branch, counted from the run list's `run_attempt` before and after the wait, 60 s then
+ * 300 s. `ghRerun` carries the credential of the POST when it differs from the one that reads.
+ */
+export async function rerunBounded({ gh, ghRerun = gh, repo, o, now, sleep }) {
+  const today = async () => {
+    const day = new Date(now - 864e5).toISOString();
+    const list = await gh(
+      `/repos/${repo}/actions/workflows/${o.workflowId}/runs?branch=${encodeURIComponent(o.branch ?? 'main')}&created=>=${day}&per_page=100`,
+    );
+    return (list.workflow_runs ?? []).filter((r) => r.run_attempt > 1).length;
+  };
+  const done = await today();
+  if (done >= RERUN_PER_DAY) return { made: false, why: `${done} reruns of this workflow today` };
+  await sleep(RERUN_BACKOFF_MS[done]);
+  const after = await today();
+  if (after >= RERUN_PER_DAY) return { made: false, why: `${after} reruns of this workflow today` };
+  await ghRerun(`/repos/${repo}/actions/runs/${o.run}/rerun-failed-jobs`, { method: 'POST' });
+  return { made: true, n: done + 1 };
+}
+
 export async function applyOps({
   gh,
   repo,
@@ -569,28 +591,12 @@ export async function applyOps({
           lines.push(`rerun of run ${o.run} not made (${o.signature}): the op has no workflowId`);
           break;
         }
-        // Reruns of this workflow in the last day: the run list shows run_attempt of each, so no state is kept.
-        const today = async () => {
-          const day = new Date(now - 864e5).toISOString();
-          const list = await gh(
-            `/repos/${repo}/actions/workflows/${o.workflowId}/runs?branch=${encodeURIComponent(o.branch ?? 'main')}&created=>=${day}&per_page=100`,
-          );
-          return (list.workflow_runs ?? []).filter((r) => r.run_attempt > 1).length;
-        };
-        const done = await today();
-        if (done >= RERUN_PER_DAY) {
-          lines.push(`rerun of run ${o.run} not made (${o.signature}): ${done} reruns of this workflow today`);
-          break;
-        }
-        await sleep(RERUN_BACKOFF_MS[done]);
-        // Another report-failure run may have reran during the wait: count again before the POST.
-        const after = await today();
-        if (after >= RERUN_PER_DAY) {
-          lines.push(`rerun of run ${o.run} not made (${o.signature}): ${after} reruns of this workflow today`);
-          break;
-        }
-        await gh(`/repos/${repo}/actions/runs/${o.run}/rerun-failed-jobs`, { method: 'POST' });
-        lines.push(`reran failed jobs of run ${o.run} (${o.signature}), rerun ${done + 1} of ${RERUN_PER_DAY} today`);
+        const r = await rerunBounded({ gh, repo, o, now, sleep });
+        lines.push(
+          r.made
+            ? `reran failed jobs of run ${o.run} (${o.signature}), rerun ${r.n} of ${RERUN_PER_DAY} today`
+            : `rerun of run ${o.run} not made (${o.signature}): ${r.why}`,
+        );
         break;
       }
       default:

@@ -13,11 +13,12 @@ import { run as runProbe } from './probe.mjs';
 import { run as runProof } from './proof.mjs';
 import { run as runGuard } from './guard.mjs';
 import { readConfig, readTransient, reportFailure } from './ci-red.mjs';
+import { relay } from './rerun-relay.mjs';
 import { nightlyGreen, nightlyIssue } from './nightly.mjs';
 import { fileIssues, scan } from './sast.mjs';
 import { initBaseline, tighten } from './tighten.mjs';
 
-const USAGE = `usage: aurum-gates run <gate> | tighten <gate> | init <gate> | pr-evidence [--all] | sast-issues | report-failure | nightly-issue --fingerprint <slug> (--title <text> [--detail <text>] | --green) | flake-hunt --repo <owner/name> [--days <n>] [--workflow <file>] [--dry-run] [--init-ledger] | regression-proof --test <path>::<name> [--base <ref>] [--runner vitest|playwright] | flake-probe [--base <ref>] [--runner vitest|playwright] [--cap <n>] [--grep-invert <re>] | flake-record --repo <r> --sha <s> --run <url> <firstDir> <lastDir> | baseline-guard [--base <ref>] [--report=<label>] [--config <module>]`;
+const USAGE = `usage: aurum-gates run <gate> | tighten <gate> | init <gate> | pr-evidence [--all] | sast-issues | report-failure | rerun-relay | nightly-issue --fingerprint <slug> (--title <text> [--detail <text>] | --green) | flake-hunt --repo <owner/name> [--days <n>] [--workflow <file>] [--dry-run] [--init-ledger] | regression-proof --test <path>::<name> [--base <ref>] [--runner vitest|playwright] | flake-probe [--base <ref>] [--runner vitest|playwright] [--cap <n>] [--grep-invert <re>] | flake-record --repo <r> --sha <s> --run <url> <firstDir> <lastDir> | baseline-guard [--base <ref>] [--report=<label>] [--config <module>]`;
 
 /** Whether quality/gates.json lists the gate. A missing file or entry is false; an unreadable file still throws. */
 const hasEntry = (root, gate) => existsSync(join(root, GATES_FILE)) && Object.hasOwn(readJson(root, GATES_FILE), gate);
@@ -122,6 +123,30 @@ export async function main(argv, { root = process.cwd(), gates = GATES, hunter, 
       return { code: tableError ? 1 : 0, summary: text, text };
     } catch (error) {
       return broken(`report-failure: ${error.message}`);
+    }
+  }
+  if (command === 'rerun-relay') {
+    const {
+      GITHUB_TOKEN: token,
+      RERUN_TOKEN: rerunToken,
+      GITHUB_REPOSITORY: repo,
+      GITHUB_EVENT_PATH: eventPath,
+    } = process.env;
+    if (!token || !repo || !eventPath)
+      return broken('rerun-relay needs GITHUB_TOKEN, GITHUB_REPOSITORY and GITHUB_EVENT_PATH');
+    try {
+      const config = readConfig(root);
+      const lines = await relay({
+        gh: hunter ?? githubApi(token),
+        ghRerun: hunter ?? (rerunToken ? githubApi(rerunToken) : undefined),
+        repo,
+        event: JSON.parse(readFileSync(eventPath, 'utf8')),
+        enabled: config.mode !== 'off' && config.rerun,
+      });
+      const text = lines.map((l) => `rerun-relay: ${l}`).join('\n');
+      return { code: 0, summary: text, text };
+    } catch (error) {
+      return broken(`rerun-relay: ${error.message}`);
     }
   }
   if (command === 'flake-hunt') {
