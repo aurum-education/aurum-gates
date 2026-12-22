@@ -3,10 +3,10 @@
 // written; in mode `file` it applies them (`applyOps`). Reads run metadata only: never a commit message, PR title, branch name or log text
 // (workspace non-negotiable 2). Counts, IDs, job and step names and run links.
 import { createHash } from 'node:crypto';
-import { existsSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { GATES_FILE, readJson } from './gate.mjs';
-import { TAIL_END, TAIL_NEVER, head, tailOf } from './tail.mjs';
+import { TAIL_END, TAIL_NEVER, TAIL_NEVER_YAML, head, tailOf } from './tail.mjs';
 
 export const GATE = 'ci-red';
 export const CI_MODES = ['off', 'report', 'file'];
@@ -88,6 +88,14 @@ export function readConfig(root) {
     throw new Error(`gate "${GATE}" tailOn must be a list of workflow file names`);
   const never = tailOn.find((n) => TAIL_NEVER.test(n));
   if (never) throw new Error(`gate "${GATE}" tailOn cannot name ${never}: it touches a deployed environment`);
+  for (const name of tailOn) {
+    const file = join(root, '.github/workflows', `${name}.yml`);
+    // Fail closed: a name with no readable workflow file, or one with an OIDC token or an environment, is refused.
+    if (!/^[a-z0-9._-]+$/i.test(name) || !existsSync(file))
+      throw new Error(`gate "${GATE}" tailOn cannot name ${name}: no such workflow file`);
+    if (TAIL_NEVER_YAML.test(readFileSync(file, 'utf8')))
+      throw new Error(`gate "${GATE}" tailOn cannot name ${name}: it has id-token or an environment`);
+  }
   return { mode: entry.mode, exclude, rerun: entry.rerun === true, tailOn };
 }
 

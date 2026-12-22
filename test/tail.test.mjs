@@ -12,6 +12,12 @@ describe('redact: a failing fixture per pattern', () => {
     email: 'sent to jane.doe@example.org',
     JWT: 'jwt eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.abcDEF123',
     'long hex': 'sha deadbeefdeadbeefdeadbeefdeadbeef00',
+    base64url: 'blob ' + 'QUJDREVGR0hJSktMTU5PUFFSU1RVVldYWVo-_'.repeat(2),
+    'sk- key': 'key sk-ant-api03-abcdEFGH1234',
+    'Slack token': 'tok xoxb-1234567890-abcdef',
+    'AWS key id': 'id AKIAABCDEFGHIJKLMNOP',
+    'npm token': 'npm_abcdefghijklmnopqrstuvwxyz1234',
+    'signed URL': 'GET /f?sig=abcDEF123456%2Bxyz',
     'long base64': 'blob ' + 'QUJDREVGR0hJSktMTU5PUFFSU1RVVldYWVo'.repeat(2),
   };
   for (const [name, line] of Object.entries(cases)) it(`redacts ${name}`, () => assert.equal(redact(line), R));
@@ -30,6 +36,21 @@ describe('redact: passing fixtures and allowances', () => {
     assert.equal(redact('a\n-----BEGIN CERTIFICATE-----\nMIIB\nmore'), 'a\n[redacted]'));
 });
 describe('tailOf', () => {
+  it('takes the failed step, not the cleanup after its error line', () => {
+    const log = [
+      '##[group]Run tests',
+      'expected 3 to equal 4',
+      '##[error]Process completed with exit code 1.',
+      'Post job cleanup.',
+      'Cleaning up orphan processes',
+    ].join('\n');
+    const body = tailOf(log).split('\n');
+    assert.deepEqual(body.slice(1, -1), [
+      '##[group]Run tests',
+      'expected 3 to equal 4',
+      '##[error]Process completed with exit code 1.',
+    ]);
+  });
   it('redacts the whole log before the window, so a PEM begun before the window is gone', () => {
     const body = Array.from({ length: 60 }, (_, i) => `line ${i}`);
     const log = [

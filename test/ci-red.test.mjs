@@ -242,23 +242,37 @@ describe('tail in the issue', () => {
     );
   });
   it('tailOn cannot name a workflow that touches a deployed environment, or a non-list', () => {
-    const cfg = (tailOn) => {
+    const cfg = (tailOn, files = { pr: 'on: push\njobs: {}\n' }) => {
       const r = mkdtempSync(join(tmpdir(), 'cired-'));
       mkdirSync(join(r, 'quality'));
+      mkdirSync(join(r, '.github/workflows'), { recursive: true });
+      for (const [name, text] of Object.entries(files)) writeFileSync(join(r, `.github/workflows/${name}.yml`), text);
       writeFileSync(join(r, 'quality/gates.json'), JSON.stringify({ 'ci-red': { mode: 'file', tailOn } }));
       return r;
     };
     assert.deepEqual(readConfig(cfg(['pr'])).tailOn, ['pr']);
+    const names = ['synthetics-journey', 'ops-checks', 'diagnostics', 'journey-check', 'browser-smoke', 'demo-check'];
     for (const bad of [
-      'synthetics-journey',
-      'ops-checks',
-      'diagnostics',
-      'journey-check',
-      'browser-smoke',
-      'demo-check',
+      ...names,
+      'release',
+      'deploy-web',
+      'spasync',
+      'promote',
+      'rollback',
+      'failover-drill',
+      'keymaint',
     ])
-      assert.throws(() => readConfig(cfg([bad])), /cannot name/);
+      assert.throws(() => readConfig(cfg([bad])), /cannot name/, bad);
     assert.throws(() => readConfig(cfg('pr')), /must be a list/);
+    assert.throws(() => readConfig(cfg(['ghost'])), /no such workflow file/);
+    assert.throws(
+      () => readConfig(cfg(['pr'], { pr: 'jobs:\n  a:\n    permissions:\n      id-token: write\n' })),
+      /id-token or an environment/,
+    );
+    assert.throws(
+      () => readConfig(cfg(['pr'], { pr: 'jobs:\n  a:\n    environment: prod\n' })),
+      /id-token or an environment/,
+    );
   });
   it('files the issue with the redacted tail after the terminator', async () => {
     const posted = [];

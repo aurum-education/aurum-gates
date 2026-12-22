@@ -6,7 +6,10 @@ export const TAIL_CUT = 200;
 export const TAIL_MAX_BYTES = 1_000_000;
 export const TAIL_END = '<!-- tail -->';
 // A workflow that touches a deployed environment can never be named in `tailOn`.
-export const TAIL_NEVER = /^(synthetics|ops-|diagnostics|journey-|browser-smoke|demo-check)/;
+export const TAIL_NEVER =
+  /^(synthetics|ops-|diagnostics|journey-|browser-smoke|demo-check|release|deploy|spasync|promote|rollback|failover|keymaint)/;
+// A workflow with an OIDC token or an environment reaches a deployed system whatever its name.
+export const TAIL_NEVER_YAML = /^\s*(id-token|environment)\s*:/m;
 
 const ANSI = /\u001b\[[0-9;?]*[ -/]*[@-~]/g;
 const PEM = /-----BEGIN [A-Z0-9 ]+-----[\s\S]*?(?:-----END [A-Z0-9 ]+-----|$)/g;
@@ -18,7 +21,12 @@ const LINE_PATTERNS = [
   /[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/, // email
   /\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]*/, // JWT
   /\b[0-9a-f]{32,}\b/i, // long hex
-  /[A-Za-z0-9+/]{60,}={0,2}/, // long base64
+  /[A-Za-z0-9+/_-]{60,}={0,2}/, // long base64 or base64url
+  /\b(?:sk|pk|rk)-[A-Za-z0-9_-]{10,}/, // API keys with a prefix
+  /\bxox[abprs]-[A-Za-z0-9-]{10,}/, // Slack
+  /\b(?:AKIA|ASIA)[A-Z0-9]{12,}/, // AWS
+  /\bnpm_[A-Za-z0-9]{20,}/, // npm
+  /\b(?:sig|signature|sv|se)=[A-Za-z0-9%+/=_-]{8,}/i, // signed URL query
 ];
 const FIELD_LINE =
   /^(Last run|Last red|Red since|Red runs|Head sha|Failed job|Failed steps|Annotations|Status|Signature|Tail):/i;
@@ -32,12 +40,19 @@ export function redact(log) {
     .join('\n');
 }
 
+/** The log of a job up to and including its first `##[error]` line: the failed step, not the cleanup after it. */
+export function failedPart(log) {
+  const lines = String(log).split('\n');
+  const at = lines.findIndex((l) => l.includes('##[error]'));
+  return at < 0 ? String(log) : lines.slice(0, at + 1).join('\n');
+}
+
 /** A fenced block, safe in an issue body: no marker, field, mention, image or link survives from the log. */
 export function tailOf(log) {
   const raw = Buffer.isBuffer(log) ? log : Buffer.from(String(log ?? ''));
   if (raw.length > TAIL_MAX_BYTES) return '[no tail: log over 1 MB]';
   if (raw.includes(0)) return '[no tail: binary log]';
-  const lines = redact(raw.toString('utf8'))
+  const lines = redact(failedPart(raw.toString('utf8')))
     .split('\n')
     .filter((l, i, all) => !(i === all.length - 1 && l === ''))
     .slice(-TAIL_LINES)
