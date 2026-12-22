@@ -1,7 +1,7 @@
 name: PR · Factory auto-merge
 run-name: PR · Factory auto-merge · PR ${{ github.event.pull_request.number || github.event.issue.number }}
-# DS-132 §4.6 item 2, PROD-05: arms squash auto-merge on a green PR whose `independent-review: pass <sha>` marker was posted by a named reviewer
-# login for the current head; disarms on every push. Runs the default branch's copy (pull_request_target, issue_comment): the PR is data, never code.
+# DS-132 §4.6 item 2, PROD-05: arms squash auto-merge on a green PR whose `independent-review: pass <sha>` marker (and `design-review: pass <sha>`
+# when it touches quality/visible-paths.json, DS-059 §4.8) was posted by a named reviewer login for the current head; disarms on every push. Runs the default branch's copy (pull_request_target, issue_comment): the PR is data, never code.
 # The reviewers are the repository variable FACTORY_REVIEWERS (comma, logins). Never auto-merged: see scripts/factory/automerge.py.
 on:
   pull_request_target:
@@ -11,7 +11,7 @@ on:
 permissions: {}
 jobs:
   arm:
-    if: github.event_name == 'pull_request_target' || (github.event.issue.pull_request && startsWith(github.event.comment.body, 'independent-review:'))
+    if: github.event_name == 'pull_request_target' || (github.event.issue.pull_request && (startsWith(github.event.comment.body, 'independent-review:') || startsWith(github.event.comment.body, 'design-review:')))
     concurrency:
       group: factory-automerge-${{ github.event.pull_request.number || github.event.issue.number }}
       cancel-in-progress: false
@@ -25,7 +25,9 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ github.event.repository.default_branch }}
-          sparse-checkout: scripts/factory
+          sparse-checkout: |
+            scripts/factory
+            quality
           persist-credentials: false
       # A merge armed by GITHUB_TOKEN starts no `push` workflow (release, spasync), and it cannot read the private workspace's paused label:
       # the factory App's short-lived token does both (RB-064). Without the App the step fails and nothing arms.

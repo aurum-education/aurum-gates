@@ -3,14 +3,21 @@
 issue_comment): the PR is read as data, no PR code runs. Re-decides on every push and marker, so a push that voids the marker disarms.
 Env: GH_TOKEN, REPO (owner/name), PR (digits), REVIEWERS (comma, the named reviewer logins), PAUSED_REPO (optional owner/name holding the scoreboard).
 Output: one line, ok or the refusal reason (a fixed phrase, never PR text)."""
-import json, os, subprocess, sys
+import json, os, re, subprocess, sys, time
 sys.path.insert(0, os.path.dirname(__file__))
 from automerge import decide
 
-def gh(*a, inp=None):
-    r = subprocess.run(["gh", "api", *a], input=inp, capture_output=True, text=True)
-    if r.returncode: raise SystemExit(f"GitHub call failed: {a[-1].split('?')[0]}")  # path only, never the body
-    return json.loads(r.stdout) if r.stdout.strip() else None
+def status_of(stderr):
+    """The HTTP status gh prints on failure ("gh: ... (HTTP 502)"), or None. Only the three digits are used, never the message."""
+    m = re.search(r"HTTP (\d{3})", stderr or ""); return int(m.group(1)) if m else None
+
+def gh(*a, inp=None, sleep=time.sleep):
+    for attempt in (0, 1):
+        r = subprocess.run(["gh", "api", *a], input=inp, capture_output=True, text=True)
+        if not r.returncode: return json.loads(r.stdout) if r.stdout.strip() else None
+        code = status_of(r.stderr)
+        if attempt == 0 and code is not None and 500 <= code < 600: sleep(5); continue  # a 5xx is retried once, a 4xx never
+        raise SystemExit(f"GitHub call failed: {a[-1].split('?')[0]} (HTTP {code if code else 'unknown'})")  # path and status only, never the body
 
 def paged(path):
     out, n = [], 1
@@ -21,6 +28,13 @@ def paged(path):
         n += 1
 
 def disarm(repo, n): subprocess.run(["gh", "pr", "merge", n, "--repo", repo, "--disable-auto"], capture_output=True, text=True)  # an unarmed PR is not an error
+
+VISIBLE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "quality", "visible-paths.json")
+
+def visible_paths(path=VISIBLE):
+    """The default branch's list of paths a person sees (DS-059 §4.8); a repo without the file has no screens."""
+    if not os.path.exists(path): return []
+    with open(path) as f: return json.load(f)
 
 def main():
     repo, n = os.environ["REPO"], os.environ["PR"]
@@ -34,7 +48,7 @@ def main():
     here = os.environ.get("PAUSED_REPO")
     if here: paused = bool(gh(f"repos/{here}/issues?state=open&labels=factory:paused&per_page=1"))
     ok, why = decide({"pr": {"head_sha": pr["head"]["sha"], "body": pr["body"], "draft": pr["draft"], "author": pr["user"]["login"]}, "files": files, "comments": comments,
-                      "reviewers": [r for r in os.environ["REVIEWERS"].split(",") if r], "paused": paused, "allow_self": os.environ.get("ALLOW_SELF") == "1"})
+                      "reviewers": [r for r in os.environ["REVIEWERS"].split(",") if r], "paused": paused, "visible": visible_paths(), "allow_self": os.environ.get("ALLOW_SELF") == "1"})
     # Without a required check, auto-merge would merge at once (RB-051): refuse to arm.
     if ok and not any(r["type"] == "required_status_checks" for r in gh(f"repos/{repo}/rules/branches/{pr['base']['ref']}")): ok, why = False, "no required checks on the base branch"
     if ok:
