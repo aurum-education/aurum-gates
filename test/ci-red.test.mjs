@@ -224,6 +224,127 @@ describe('plan: close, reopen, flaky', () => {
   });
 });
 
+describe('tail in the issue', () => {
+  const tailJob = { ...job('unit'), id: 555 };
+  const logOf =
+    (text) =>
+    async (path, o = {}) => {
+      if (path.endsWith('/logs')) return Buffer.from(text);
+      return o.method === 'POST' ? { number: 9 } : [];
+    };
+  it('plans a tail job for a workflow named in tailOn and for no other', () => {
+    const on = ops({ run: run(), jobs: [tailJob], tailOn: ['pr'] }).find((o) => o.op === 'file');
+    assert.equal(on.tailJob, 555);
+    assert.equal(ops({ run: run(), jobs: [tailJob], tailOn: [] }).find((o) => o.op === 'file').tailJob, undefined);
+    assert.equal(
+      ops({ run: run(), jobs: [tailJob], tailOn: ['other'] }).find((o) => o.op === 'file').tailJob,
+      undefined,
+    );
+  });
+  it('tailOn cannot name a workflow that touches a deployed environment, or a non-list', () => {
+    const cfg = (tailOn) => {
+      const r = mkdtempSync(join(tmpdir(), 'cired-'));
+      mkdirSync(join(r, 'quality'));
+      writeFileSync(join(r, 'quality/gates.json'), JSON.stringify({ 'ci-red': { mode: 'file', tailOn } }));
+      return r;
+    };
+    assert.deepEqual(readConfig(cfg(['pr'])).tailOn, ['pr']);
+    for (const bad of [
+      'synthetics-journey',
+      'ops-checks',
+      'diagnostics',
+      'journey-check',
+      'browser-smoke',
+      'demo-check',
+    ])
+      assert.throws(() => readConfig(cfg([bad])), /cannot name/);
+    assert.throws(() => readConfig(cfg('pr')), /must be a list/);
+  });
+  it('files the issue with the redacted tail after the terminator', async () => {
+    const posted = [];
+    const gh = async (path, o = {}) => {
+      if (o.method === 'POST' && path.endsWith('/issues')) posted.push(o.body.body);
+      return logOf('expected 3 to equal 4\npw=ghp_abcdefghijklmnopqrstuvwxyz0123456789')(path, o);
+    };
+    await applyOps({
+      gh,
+      repo: REPO,
+      ops: [
+        {
+          op: 'file',
+          fp: 'f',
+          label: 'ci-red',
+          sev: 'sev2',
+          workflow: 'pr',
+          job: 'unit',
+          steps: [],
+          annotations: 0,
+          run: 'https://x/runs/1',
+          sha: 'abc',
+          since: 's',
+          last: 'l',
+          runs: 1,
+          tailJob: 555,
+        },
+      ],
+      now: NOW,
+    });
+    const body = posted[0];
+    assert.ok(body.indexOf('<!-- tail -->') > body.indexOf('Status:'));
+    assert.match(body, /expected 3 to equal 4/);
+    assert.equal(body.includes('ghp_'), false);
+  });
+  it('a log that cannot be read files the issue with a stated reason, not an error', async () => {
+    const posted = [];
+    const gh = async (path, o = {}) => {
+      if (path.endsWith('/logs')) throw new Error('GitHub GET /logs answered 404');
+      if (o.method === 'POST') posted.push(o.body.body);
+      return o.method === 'POST' ? { number: 9 } : [];
+    };
+    await applyOps({
+      gh,
+      repo: REPO,
+      ops: [
+        {
+          op: 'file',
+          fp: 'f',
+          label: 'ci-red',
+          sev: 'sev2',
+          workflow: 'pr',
+          job: 'unit',
+          steps: [],
+          annotations: 0,
+          run: 'r',
+          sha: 'abc',
+          since: 's',
+          last: 'l',
+          runs: 1,
+          tailJob: 555,
+        },
+      ],
+      now: NOW,
+    });
+    assert.match(posted[0], /\[no tail: log unavailable\]/);
+  });
+  it('a forged Last run line in a tail does not count as the run, and a green run keeps the tail intact', async () => {
+    const body = `<!-- ci-red: f -->\nLast run: https://x/runs/1\nStatus: open\n<!-- tail -->\nTail:\n\u200bLast run: https://x/runs/100`;
+    const edits = [];
+    const gh = async (path, o = {}) => {
+      if (o.method === 'PATCH') edits.push(o.body);
+      return {};
+    };
+    await applyOps({
+      gh,
+      repo: REPO,
+      ops: [{ op: 'green', issue: 5, fp: 'f', run: 'https://x/runs/200' }],
+      issues: [{ number: 5, body }],
+      now: NOW,
+    });
+    const out = edits[0].body;
+    assert.ok(out.indexOf('Green nights: 1') < out.indexOf('<!-- tail -->'));
+    assert.ok(out.endsWith('https://x/runs/100'));
+  });
+});
 describe('bounded rerun of a transient signature', () => {
   const root = (rows) => {
     const r = mkdtempSync(join(tmpdir(), 'trans-'));
@@ -420,15 +541,21 @@ describe('readConfig and reportFailure', () => {
     return root;
   };
   it('defaults to report and reads mode and exclude', () => {
-    assert.deepEqual(readConfig(rootWith({})), { mode: 'report', exclude: [], rerun: false });
+    assert.deepEqual(readConfig(rootWith({})), { mode: 'report', exclude: [], rerun: false, tailOn: [] });
     assert.deepEqual(readConfig(rootWith({ 'ci-red': { mode: 'report', exclude: ['nightly'] } })), {
       mode: 'report',
       exclude: ['nightly'],
       rerun: false,
+      tailOn: [],
     });
   });
   it('a repo with no gates file is in report', () => {
-    assert.deepEqual(readConfig(mkdtempSync(join(tmpdir(), 'cired-'))), { mode: 'report', exclude: [], rerun: false });
+    assert.deepEqual(readConfig(mkdtempSync(join(tmpdir(), 'cired-'))), {
+      mode: 'report',
+      exclude: [],
+      rerun: false,
+      tailOn: [],
+    });
   });
   it('a dependabot pull_request_target run keeps its PR number', () => {
     const r = ops({
@@ -457,7 +584,7 @@ describe('readConfig and reportFailure', () => {
       gh: fake(calls),
       repo: REPO,
       event: { workflow_run: run({ workflow_id: 5 }) },
-      config: { mode: 'report', exclude: [], rerun: false },
+      config: { mode: 'report', exclude: [], rerun: false, tailOn: [] },
       now: NOW,
     });
     assert.match(lines[0], /^would file web-pr-unit sev1/);
