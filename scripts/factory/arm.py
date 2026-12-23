@@ -36,6 +36,15 @@ def visible_paths(path=VISIBLE):
     if not os.path.exists(path): return []
     with open(path) as f: return json.load(f)
 
+def regression_enforced(repo, ref, fetch=None):
+    """Whether the default branch's gate `regression-proof` is in enforce mode (DS-133 §4.5): read from the API, so the PR cannot flip it for itself; fail closed."""
+    fetch = fetch or (lambda: gh(f"repos/{repo}/contents/quality/gates.json?ref={ref}"))
+    try:
+        import base64
+        gates = json.loads(base64.b64decode(fetch()["content"]))
+        return gates.get("regression-proof", {}).get("mode") == "enforce"
+    except (SystemExit, KeyError, ValueError, TypeError, AttributeError): return False
+
 def main():
     repo, n = os.environ["REPO"], os.environ["PR"]
     if not n.isdigit() or repo.count("/") != 1: raise SystemExit("bad input")
@@ -48,7 +57,7 @@ def main():
     here = os.environ.get("PAUSED_REPO")
     if here: paused = bool(gh(f"repos/{here}/issues?state=open&labels=factory:paused&per_page=1"))
     ok, why = decide({"pr": {"head_sha": pr["head"]["sha"], "body": pr["body"], "draft": pr["draft"], "author": pr["user"]["login"]}, "files": files, "comments": comments,
-                      "reviewers": [r for r in os.environ["REVIEWERS"].split(",") if r], "paused": paused, "visible": visible_paths(), "allow_self": os.environ.get("ALLOW_SELF") == "1"})
+                      "reviewers": [r for r in os.environ["REVIEWERS"].split(",") if r], "paused": paused, "visible": visible_paths(), "regression_enforce": regression_enforced(repo, pr["base"]["ref"]), "reviewer_threads": [t for t in os.environ.get("REVIEWER_THREADS", "").split(",") if t], "allow_self": os.environ.get("ALLOW_SELF") == "1"})
     # Without a required check, auto-merge would merge at once (RB-051): refuse to arm.
     if ok and not any(r["type"] == "required_status_checks" for r in gh(f"repos/{repo}/rules/branches/{pr['base']['ref']}")): ok, why = False, "no required checks on the base branch"
     if ok:
