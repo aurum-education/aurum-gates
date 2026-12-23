@@ -174,6 +174,34 @@ describe('plan: close, reopen, flaky', () => {
       { op: 'skip', why: 'green-no-issue' },
     ]);
   });
+  it('reads failOnly from gates.json and refuses another shape', () => {
+    const root = mkdtempSync(join(tmpdir(), 'gates-'));
+    mkdirSync(join(root, 'quality'));
+    const read = (failOnly) => {
+      writeFileSync(join(root, 'quality/gates.json'), JSON.stringify({ 'ci-red': { mode: 'file', failOnly } }));
+      return readConfig(root).failOnly;
+    };
+    assert.deepEqual(read({ 'batch/held': 'stacks / apply' }), { 'batch/held': 'stacks / apply' });
+    for (const bad of [['batch/held'], { held: 'stacks' }, { 'batch/held': '' }])
+      assert.throws(() => read(bad), /failOnly/);
+  });
+  it('closes a fail-only job on its skip, only once the job that decides it succeeded', () => {
+    const failOnly = { 'pr/held': 'stacks / apply' };
+    const issues = [issue('web-pr-held')];
+    const held = job('held', 'skipped');
+    const close = [{ op: 'close', issue: 7, why: 'green' }];
+    const none = [{ op: 'skip', why: 'green-no-issue' }];
+    const jobs = [job('stacks / apply', 'success'), held];
+    assert.deepEqual(ops({ run: green(), jobs, issues, failOnly }), close);
+    assert.deepEqual(ops({ run: green(), jobs, issues }), none);
+    assert.deepEqual(ops({ run: green(), jobs: [job('stacks / apply', 'skipped'), held], issues, failOnly }), none);
+    // Only a skip is green: a listed job that ran and did not succeed keeps its issue.
+    for (const c of ['failure', 'cancelled']) {
+      const ran = [job('stacks / apply', 'success'), job('held', c)];
+      assert.deepEqual(ops({ run: green(), jobs: ran, issues, failOnly }), none, c);
+    }
+    assert.equal(ops({ run: green({ event: 'schedule' }), jobs, issues, failOnly })[0].op, 'green');
+  });
   it('matrix legs of one job close once and count one green night', () => {
     const legs = [job('unit (1/3)', 'success'), job('unit (2/3)', 'success'), job('unit (3/3)', 'success')];
     assert.equal(ops({ run: green(), jobs: legs, issues: [issue(FP)] }).length, 1);
@@ -556,12 +584,13 @@ describe('readConfig and reportFailure', () => {
     return root;
   };
   it('defaults to report and reads mode and exclude', () => {
-    assert.deepEqual(readConfig(rootWith({})), { mode: 'report', exclude: [], rerun: false, tailOn: [] });
+    assert.deepEqual(readConfig(rootWith({})), { mode: 'report', exclude: [], rerun: false, tailOn: [], failOnly: {} });
     assert.deepEqual(readConfig(rootWith({ 'ci-red': { mode: 'report', exclude: ['nightly'] } })), {
       mode: 'report',
       exclude: ['nightly'],
       rerun: false,
       tailOn: [],
+      failOnly: {},
     });
   });
   it('a repo with no gates file is in report', () => {
@@ -570,6 +599,7 @@ describe('readConfig and reportFailure', () => {
       exclude: [],
       rerun: false,
       tailOn: [],
+      failOnly: {},
     });
   });
   it('a dependabot pull_request_target run keeps its PR number', () => {
@@ -748,6 +778,21 @@ describe('file mode: file, dedupe, close on green', () => {
       config: { mode: 'file', exclude: [] },
       now: at,
     });
+
+  it('passes failOnly from the config to the plan: a green run closes the issue of a skipped fail-only job', async () => {
+    const g = github();
+    g.setJobs([job('held')]);
+    await report(g);
+    g.setJobs([job('apply', 'success'), job('held', 'skipped')]);
+    const done = await reportFailure({
+      gh: g.gh,
+      repo: REPO,
+      event: { workflow_run: run({ workflow_id: 5, id: 101, conclusion: 'success' }) },
+      config: { mode: 'file', exclude: [], failOnly: { 'pr/held': 'apply' } },
+      now: NOW,
+    });
+    assert.deepEqual(done.lines, ['closed #1 (green)']);
+  });
 
   it('files one issue on a failure, a repeat of the same run dedupes, a later red updates it, green closes it', async () => {
     const g = github();
