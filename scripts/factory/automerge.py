@@ -12,6 +12,27 @@ NEVER_PATHS = [
     (re.compile(r"(?i)secret|roleassignment|(^|/)roles?[./]|rbac"), "secrets or roles"),
     (re.compile(r"(?i)\.bicep(param)?$"), "IaC (what-if with a Delete is not computed yet)"),  # fail closed until CI computes the what-if
 ]
+# DS-133 §4.5 item 2: the factory never edits its own rules, gates, lint, coverage or pins, for any auto-merged PR.
+NEVER_FACTORY = [
+    (re.compile(r"^\.github/"), "workflow files"),
+    (re.compile(r"(^|/)scripts/factory/"), "factory code"),
+    (re.compile(r"(^|/)quality/(gates|transient|visible-paths)[^/]*\.json$|(^|/)quality/[^/]*(floor|import)[^/]*\.json$"), "gate mode, transient table or floors"),
+    (re.compile(r"(^|/)(vitest|vite)\.config\.[a-z]+$|(^|/)eslint[^/]*config[^/]*$|(^|/)\.?eslintrc[^/]*$"), "coverage or lint configuration"),
+    (re.compile(r"(^|/)scripts/check-[^/]*$"), "policy check script"),
+    (re.compile(r"(^|/)CLAUDE\.md$"), "CLAUDE.md"),
+    (re.compile(r"(?i)(^|/)(db/)?migrations?/|(^|/)schema[^/]*\.sql$"), "database or schema migration"),
+]
+GATES_PIN = re.compile(r"^[+-].*aurum-gates/tar\.gz", re.M)
+REGRESSION = re.compile(r"(?im)^\s*regression-test:\s*(\S+?)::(.+?)\s*$")
+THREAD = lambda kind, body: (re.search(r"(?im)^\s*%s-thread:\s*(\S+)\s*$" % kind, body) or [None, None])[1]
+TEST_FILE = re.compile(r"(\.(test|spec)\.[a-z]+$)|(^|/)tests?/|\.test\.py$|_test\.py$")
+# A shared helper, fixture, snapshot or runner config can neuter every test at once: a fix PR may not touch them (fail closed).
+TEST_SUPPORT = re.compile(r"(^|/)(testing|test-utils|test-helpers?|fixtures?|__mocks__|__snapshots__|e2e|playwright|cypress)/|\.snap$|(^|/)(playwright|jest|vitest|karma|cypress)[^/]*config[^/]*$|(^|/)package\.json$|(^|/)conftest\.py$")
+# DS-133 §4.5 item 3. Never excused, even by an issue id: skip, only, fixme, sleeps, longer timeouts, retries.
+WEAKEN_NEVER = re.compile(r"\.only\(|\.(?:skip|skipIf|fixme|fail|todo|slow)\b|\bx(?:it|test|describe)\(|\bsleep\(|waitForTimeout\(|\btimeout\s*[:=]|testTimeout|setTimeout\(|retries\s*[:=]|retryTimes|setDefaultTimeout|skipTest|unittest\.skip|pytest\.mark\.(?:skip|xfail)")
+# Allowed only with a linked issue id (the comments policy): suppressions and unfinished-work notes.
+WEAKEN_EXCUSE = re.compile(r"@ts-ignore|@ts-expect-error|eslint-disable|noqa|nolint|\bTODO\b|\bFIXME\b")
+ASSERT = re.compile(r"\bexpect\(|\bassert\w*\b|\.should\b|self\.assert\w+\(")
 SPEC_APPROVED = re.compile(r"^\+status:\s*\"?approved", re.M)
 BASELINE = re.compile(r"(^|/)quality/baselines/[^/]+\.json$")
 INTS = re.compile(r"\b\d+\b")
@@ -38,19 +59,58 @@ def baseline_raised(patch):
     down = sum(sum(map(int, INTS.findall(l[1:]))) for l in patch.splitlines() if l.startswith("-") and not l.startswith("---"))
     return up > down
 
+def declares(patch, name):
+    """The regression test's name appears in a declaration on an added line, not in a comment or a call argument."""
+    n = re.escape(name)
+    decl = re.compile(r"(?:\b(?:it|test|describe)(?:\.\w+)*\(\s*|def\s+)[\'\"`]?%s[\'\"`]?\s*(?:,|\()" % n)
+    return any(l.startswith("+") and decl.search(l) for l in patch.splitlines())
+
+def fix_refusal(d, body, files):
+    """DS-133 §4.5 items 2 and 3: why a `type: fix` PR may not auto-merge, or None. Fail closed on every missing fact.
+    Scope (stated in the spec): the checks read test files and test support; production code is the independent reviewer's."""
+    if not d.get("regression_enforce"): return "fix PR in a repo where regression-proof is not enforce"
+    m = REGRESSION.search(body)
+    if not m: return "fix PR without a regression-test line"
+    path, name = m.group(1), m.group(2)
+    added = [f for f in files if f["path"] == path and f.get("status") in ("added", "modified", "renamed")]
+    if not added or not TEST_FILE.search(path): return "regression test is not a test file of this PR"
+    patch = added[0].get("patch")
+    if patch is None: return "no diff to check"
+    if not declares(patch, name): return "regression test is not added in this PR"
+    author, reviewer = THREAD("author", body), THREAD("reviewer", body)
+    listed = set(d.get("reviewer_threads") or [])
+    if not author or not reviewer or author == reviewer or reviewer not in listed or author in listed:
+        return "author and reviewer threads are not distinct named threads"
+    for f in files:
+        if TEST_SUPPORT.search(f["path"]) or TEST_SUPPORT.search(f.get("previous_filename") or ""): return "a shared test helper or configuration changed"
+        if not TEST_FILE.search(f["path"]): continue
+        if f.get("status") == "removed": return "a test file was deleted"
+        patch = f.get("patch")
+        if patch is None: return "no diff to check"
+        plus = [l[1:] for l in patch.splitlines() if l.startswith("+") and not l.startswith("+++")]
+        minus = [l[1:] for l in patch.splitlines() if l.startswith("-") and not l.startswith("---")]
+        if any(WEAKEN_NEVER.search(l) for l in plus): return "a test is skipped, delayed or retried"
+        if any(WEAKEN_EXCUSE.search(l) and "iso#" not in l for l in plus): return "a suppression or excuse has no issue id"
+        kept = {l.strip() for l in plus}
+        if any(ASSERT.search(l) and l.strip() not in kept for l in minus): return "an assertion was removed or changed"
+    return None
+
 def decide(d):
     pr, files = d["pr"], d["files"]
     body = pr.get("body") or ""
     if d.get("paused"): return False, "factory paused"
     if pr.get("draft"): return False, "draft"
-    if re.search(r"(?im)^\s*type:\s*fix\b", body): return False, "DS-095 fix PR stays human-merged"
+    is_fix = bool(re.search(r"(?im)^\s*type:\s*fix\b", body))
     if re.search(r"(?im)^\s*baseline-raise:", body): return False, "baseline raise"
     if re.search(r"(?im)^\s*what-if:.*\bdelete\b|\bDelete:\s*[1-9]", body): return False, "what-if with a Delete"
+    why = fix_refusal(d, body, files) if is_fix else None
+    if why: return False, why
     for f in files:
         names = [f["path"]] + ([f["previous_filename"]] if f.get("previous_filename") else [])
         for name in names:
-            for rx, why in NEVER_PATHS:
+            for rx, why in NEVER_PATHS + NEVER_FACTORY:
                 if rx.search(name): return False, why
+        if GATES_PIN.search(f.get("patch") or ""): return False, "aurum-gates pin"
         if f.get("status") == "removed" and not REMOVABLE.search(f["path"]): return False, "file deleted"
         patch = f.get("patch")
         needs_patch = any(BASELINE.search(n) or n.startswith("vault/") for n in names)

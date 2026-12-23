@@ -50,5 +50,6 @@ jobs:
           REPO: ${{ github.repository }}
           PR: ${{ github.event.pull_request.number || github.event.issue.number }}
           REVIEWERS: ${{ vars.FACTORY_REVIEWERS }}
+          REVIEWER_THREADS: ${{ vars.FACTORY_REVIEWER_THREADS }} # fix PRs only (DS-133 §4.5): the named reviewer thread ids
           ALLOW_SELF: ${{ vars.FACTORY_ALLOW_SELF }} # "1": the reviewer login may be the PR author (owner decision 2026-12-20); unset: refused
           PAUSED_REPO: ${{ vars.FACTORY_SCOREBOARD_REPO }}
