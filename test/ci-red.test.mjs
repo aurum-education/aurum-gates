@@ -794,6 +794,20 @@ describe('file mode: file, dedupe, close on green', () => {
     assert.deepEqual(done.lines, ['closed #1 (green)']);
   });
 
+  it('passes tailOn from the config to the plan: the filed issue carries the failed job log tail', async () => {
+    const g = github();
+    g.setJobs([{ ...job('unit'), id: 9 }]);
+    const gh = (path, opts) => (path.endsWith('/jobs/9/logs') ? Buffer.from('boom in step') : g.gh(path, opts));
+    await reportFailure({
+      gh,
+      repo: REPO,
+      event: { workflow_run: run({ workflow_id: 5 }) },
+      config: { mode: 'file', exclude: [], tailOn: ['pr'] },
+      now: NOW,
+    });
+    assert.match(g.issues[0].body, /\nTail:\n[\s\S]*boom in step/);
+  });
+
   it('files one issue on a failure, a repeat of the same run dedupes, a later red updates it, green closes it', async () => {
     const g = github();
     assert.match((await report(g)).lines[0], /^filed #1 web-pr-unit sev3/);
