@@ -73,10 +73,11 @@ export function readTransient(root) {
 
 /** The mode and exclude list from `quality/gates.json`. A repo with no `ci-red` entry is in report. */
 export function readConfig(root) {
-  if (!existsSync(join(root, GATES_FILE))) return { mode: 'report', exclude: [], rerun: false, tailOn: [] };
+  if (!existsSync(join(root, GATES_FILE)))
+    return { mode: 'report', exclude: [], rerun: false, tailOn: [], failOnly: {} };
   const gates = readJson(root, GATES_FILE);
   const entry = gates?.[GATE];
-  if (entry === undefined) return { mode: 'report', exclude: [], rerun: false, tailOn: [] };
+  if (entry === undefined) return { mode: 'report', exclude: [], rerun: false, tailOn: [], failOnly: {} };
   if (!CI_MODES.includes(entry.mode)) throw new Error(`gate "${GATE}" mode must be one of ${CI_MODES.join(', ')}`);
   const exclude = entry.exclude ?? [];
   if (!Array.isArray(exclude) || exclude.some((n) => typeof n !== 'string'))
@@ -96,7 +97,11 @@ export function readConfig(root) {
     if (TAIL_NEVER_YAML.test(readFileSync(file, 'utf8')))
       throw new Error(`gate "${GATE}" tailOn cannot name ${name}: it has id-token or an environment`);
   }
-  return { mode: entry.mode, exclude, rerun: entry.rerun === true, tailOn };
+  const failOnly = entry.failOnly ?? {};
+  const rows = typeof failOnly === 'object' && !Array.isArray(failOnly) ? Object.entries(failOnly) : undefined;
+  if (!rows?.every(([k, v]) => /^[^/]+\/./.test(k) && typeof v === 'string' && v))
+    throw new Error(`gate "${GATE}" failOnly must map "<workflow>/<job>" to the job that must succeed`);
+  return { mode: entry.mode, exclude, rerun: entry.rerun === true, tailOn, failOnly };
 }
 
 // `name` of a run is its run-name (it carries the sha), so a workflow is told by its file: `nightly.yml` is `nightly`.
@@ -192,6 +197,7 @@ export function plan({
   exclude = [],
   transient = TRANSIENT,
   tailOn = [],
+  failOnly = {},
   now,
 }) {
   const verdict = triage(run, exclude);
@@ -221,9 +227,15 @@ export function plan({
   if (verdict.green) {
     const flaky = run.run_attempt > 1;
     const flakyFps = new Set(prior.filter((j) => FAILED.has(j.conclusion)).map((j) => fpOf(j.name)));
-    // A skipped job (a path decision) is not green.
+    // A skipped job (a path decision) is not green. A job listed in `failOnly` exists only to fail the run and can never
+    // succeed: its skip is green once the job that decides it has succeeded.
+    const passed = jobs.filter((j) => j.conclusion === 'success');
+    const cleared = (j) => {
+      const decider = failOnly[`${base(run.path)}/${jobKey(j.name)}`];
+      return j.conclusion === 'skipped' && passed.some((p) => jobKey(p.name) === decider);
+    };
     const done = new Set();
-    for (const job of jobs.filter((j) => j.conclusion === 'success')) {
+    for (const job of [...passed, ...jobs.filter(cleared)]) {
       const fp = fpOf(job.name);
       if (done.has(fp)) continue; // matrix legs of one job count once
       done.add(fp);
@@ -655,6 +667,7 @@ export async function reportFailure({ gh, repo, event, config, now = new Date() 
     prStates,
     exclude: config.exclude,
     transient: config.transient,
+    failOnly: config.failOnly,
     now,
   });
   if (config.mode === 'file')
