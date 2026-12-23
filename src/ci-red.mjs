@@ -668,6 +668,7 @@ export async function reportFailure({ gh, repo, event, config, now = new Date() 
     exclude: config.exclude,
     transient: config.transient,
     failOnly: config.failOnly,
+    tailOn: config.tailOn,
     now,
   });
   if (config.mode === 'file')
