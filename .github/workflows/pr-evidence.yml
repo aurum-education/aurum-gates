@@ -26,7 +26,8 @@ jobs:
     # On the job, not the workflow: an unrelated comment skips the job and must not cancel a run in progress.
     concurrency:
       group: pr-evidence-${{ github.event.pull_request.number || github.event.issue.number || 'all' }}
-      cancel-in-progress: false # queue, never cancel mid-job: a cancelled run is a red check (ws#2769)
+      cancel-in-progress: false
+      queue: max # every event waits its turn: without it a newer run cancels the waiting one, a red check (ws#2769)
     runs-on: ubuntu-slim # ADR-0108: no Docker, 1 vCPU, short
     timeout-minutes: 5
     permissions:
