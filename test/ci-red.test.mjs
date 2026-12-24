@@ -694,20 +694,70 @@ describe('readConfig and reportFailure', () => {
 });
 
 describe('report-failure workflow permissions', () => {
-  // The annotation count reads a check run, which needs `checks: read`; a caller cannot grant a called workflow more than it holds (1.19.2).
-  // The relay job of the reusable workflow asks for issues: write and contents: read, both already in the set.
-  const perms = (file, indent) =>
-    [
-      ...new Set(
-        [...readFileSync(file, 'utf8').matchAll(new RegExp(`^${indent}(\\w+(?:-\\w+)*): (read|write)`, 'gm'))].map(
-          (m) => `${m[1]}:${m[2]}`,
-        ),
-      ),
-    ].sort();
-  it('the caller template grants what the reusable workflow job asks for', () => {
-    const want = ['actions:read', 'checks:read', 'contents:read', 'issues:write'];
-    assert.deepEqual(perms('.github/workflows/report-failure.yml', '      '), want);
-    assert.deepEqual(perms('templates/report-failure-caller.yml', '      '), want);
+  // A private repo answers 403 to a call whose scope the token lacks, and one 403 stops the whole report.
+  // The scope each path needs; `null` is metadata, which every token holds.
+  const SCOPES = [
+    [/^\/issues(\/|\?|$)/, 'issues'],
+    [/^\/actions\//, 'actions'],
+    [/^\/pulls\//, 'pull-requests'],
+    [/^\/check-runs\//, 'checks'],
+    [/^\/collaborators\//, null],
+    [/^$/, null],
+  ];
+  const source = (file) => readFileSync(file, 'utf8');
+  const RANK = { read: 1, write: 2 };
+  const CALL =
+    /^\s*`\/repos\/\$\{repo\}((?:\$\{[^}]*\}|[^`$])*)`\s*(?:,\s*\{\s*(?:method: '(\w+)'|raw: true \})|,?\s*\))/;
+  /**
+   * The scopes the `gh(...)` and `list(...)` calls of a source text need, `{ scope: 'read' | 'write' }`. A call it cannot
+   * read fails the test. `ghRerun(...)` is left out: its POST carries the App token, or needs `ci-red.rerun` (DS-133 §4.4).
+   */
+  const needs = (text) => {
+    const out = {};
+    const code = text.replace(/\/\*\*[\s\S]*?\*\//g, '');
+    for (const { index, 0: call } of code.matchAll(/\b(?:gh|list)\(/g)) {
+      const args = code.slice(index + call.length);
+      if (args.startsWith('path)')) continue; // `list` passes on the path of its caller, which is matched too
+      const [, path, method = 'GET'] = args.startsWith('j.check_run_url')
+        ? [null, '/check-runs/']
+        : (CALL.exec(args) ?? []);
+      assert.notEqual(path, undefined, `the path of this call can't be read: ${args.slice(0, 80)}`);
+      const rule = SCOPES.find(([re]) => re.test(path));
+      assert.ok(rule, `no scope is known for ${method} ${path}: add it to SCOPES`);
+      const level = method === 'GET' ? 'read' : 'write';
+      if (rule[1] && !(RANK[out[rule[1]]] >= RANK[level])) out[rule[1]] = level;
+    }
+    return out;
+  };
+  /** The permissions of one job of a workflow file. */
+  const granted = (file, name) => {
+    const job = new RegExp(`^  ${name}:\\n((?:    .*\\n|\\n)*)`, 'm').exec(source(file))[1];
+    const block = /^ {4}permissions:\n((?: {6}.*\n?)+)/m.exec(job)[1];
+    return Object.fromEntries([...block.matchAll(/^ {6}([\w-]+): (read|write)/gm)].map((m) => [m[1], m[2]]));
+  };
+  const REUSABLE = '.github/workflows/report-failure.yml';
+  const CALLER = 'templates/report-failure-caller.yml';
+  const lacks = (have, want) => Object.entries(want).filter(([k, v]) => !(RANK[have[k]] >= RANK[v]));
+  const bounded = /export async function rerunBounded[\s\S]*?\n}\n/.exec(source('src/ci-red.mjs'))[0];
+
+  it('the report job holds the scope of every call the report makes', () => {
+    const want = needs(source('src/ci-red.mjs'));
+    assert.deepEqual(want, { issues: 'write', actions: 'read', 'pull-requests': 'read', checks: 'read' });
+    assert.deepEqual(lacks(granted(REUSABLE, 'report'), want), []);
+  });
+  it('the relay job holds the scope of every call the relay makes', () => {
+    const want = needs(source('src/rerun-relay.mjs') + bounded);
+    assert.deepEqual(want, { issues: 'write', actions: 'read' });
+    assert.deepEqual(lacks(granted(REUSABLE, 'relay'), want), []);
+  });
+  it('the caller template grants what both jobs ask for: a called workflow never holds more than its caller', () => {
+    const caller = granted(CALLER, 'report');
+    assert.deepEqual(caller, granted(REUSABLE, 'report'));
+    assert.deepEqual(lacks(caller, granted(REUSABLE, 'relay')), []);
+  });
+  it('a call of an unknown path fails the check', () => {
+    assert.throws(() => needs('gh(`/repos/${repo}/deployments`)'), /no scope is known for GET \/deployments/);
+    assert.throws(() => needs('gh(someUrl)'), /can't be read: someUrl/);
   });
 });
 
