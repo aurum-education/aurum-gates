@@ -1,0 +1,1400 @@
+{
+  "ids": {
+    "units": ["teacher-home", "teacher-bank", "save-question/save", "POST /v1/items/{itemId}", "blur-1-75"],
+    "rules": ["O2 lost-save", "O4 foreign-tenant", "overflow-x", "tap-target", "code-not-read", "LOOK-07"],
+    "actions": ["net", "fault:mail-429"],
+    "cells": ["save-question/save/before/net:lost"]
+  },
+  "cases": [
+    {
+      "name": "a run with no finding",
+      "lines": [
+        {
+          "v": 1,
+          "lane": "layout",
+          "producer": "web-layout",
+          "revisions": {
+            "aurum-web": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          "outcome": "complete",
+          "walked": ["teacher-home", "teacher-bank"],
+          "seeds": []
+        }
+      ]
+    },
+    {
+      "name": "a run that walked nothing",
+      "lines": [
+        {
+          "v": 1,
+          "lane": "layout",
+          "producer": "web-layout",
+          "revisions": {
+            "aurum-web": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          "outcome": "partial",
+          "walked": [],
+          "seeds": []
+        }
+      ]
+    },
+    {
+      "name": "one layout finding at two widths",
+      "lines": [
+        {
+          "v": 1,
+          "lane": "layout",
+          "producer": "web-layout",
+          "revisions": {
+            "aurum-web": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          "outcome": "complete",
+          "walked": ["teacher-home", "teacher-bank"],
+          "seeds": []
+        },
+        {
+          "unit": "teacher-home",
+          "rule": "overflow-x",
+          "action": "none",
+          "band": "wide",
+          "sev": "sev2",
+          "replay": {
+            "kind": "screen",
+            "id": "teacher-home 1366"
+          },
+          "count": 1,
+          "file": true
+        },
+        {
+          "unit": "teacher-home",
+          "rule": "overflow-x",
+          "action": "none",
+          "band": "wide",
+          "sev": "sev2",
+          "replay": {
+            "kind": "screen",
+            "id": "teacher-home 1920"
+          },
+          "count": 1,
+          "file": true
+        }
+      ]
+    },
+    {
+      "name": "a chaos seed as a bare number",
+      "lines": [
+        {
+          "v": 1,
+          "lane": "chaos-nightly",
+          "producer": "web-chaos",
+          "revisions": {
+            "aurum-web": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          "outcome": "complete",
+          "walked": ["teacher-home", "teacher-bank"],
+          "seeds": [40, 41]
+        },
+        {
+          "unit": "teacher-home",
+          "rule": "O2 lost-save",
+          "action": "net",
+          "band": "none",
+          "sev": "sev1",
+          "replay": {
+            "kind": "seed",
+            "id": "41"
+          },
+          "count": 1,
+          "file": true
+        }
+      ]
+    },
+    {
+      "name": "a journey cell and its seed",
+      "lines": [
+        {
+          "v": 1,
+          "lane": "chaos-nightly",
+          "producer": "web-chaos",
+          "revisions": {
+            "aurum-web": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "aurum-api": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+          },
+          "outcome": "complete",
+          "walked": ["save-question/save"],
+          "seeds": [41]
+        },
+        {
+          "unit": "save-question/save",
+          "rule": "O2 lost-save",
+          "action": "fault:mail-429",
+          "band": "none",
+          "sev": "sev2",
+          "replay": {
+            "kind": "cell",
+            "id": "save-question/save/before/net:lost 41"
+          },
+          "count": 1,
+          "file": true
+        }
+      ]
+    },
+    {
+      "name": "an api operation",
+      "lines": [
+        {
+          "v": 1,
+          "lane": "chaos-nightly",
+          "producer": "api-hostile",
+          "revisions": {
+            "aurum-api": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          "outcome": "complete",
+          "walked": ["POST /v1/items/{itemId}"],
+          "seeds": [20446]
+        },
+        {
+          "unit": "POST /v1/items/{itemId}",
+          "rule": "O4 foreign-tenant",
+          "action": "none",
+          "band": "none",
+          "sev": "sev1",
+          "replay": {
+            "kind": "case",
+            "id": "POST /v1/items/{itemId} 20446"
+          },
+          "count": 1,
+          "file": true
+        }
+      ]
+    },
+    {
+      "name": "a lab entry that names its issue",
+      "lines": [
+        {
+          "v": 1,
+          "lane": "lab",
+          "producer": "web-lab",
+          "revisions": {
+            "aurum-web": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          "outcome": "complete",
+          "walked": ["blur-1-75"],
+          "seeds": []
+        },
+        {
+          "unit": "blur-1-75",
+          "rule": "code-not-read",
+          "action": "none",
+          "band": "none",
+          "sev": "sev2",
+          "replay": {
+            "kind": "case",
+            "id": "blur-1-75 1"
+          },
+          "count": 1,
+          "file": true,
+          "issue": 3236
+        }
+      ]
+    },
+    {
+      "name": "a design row with no replay, not to be filed",
+      "lines": [
+        {
+          "v": 1,
+          "lane": "design",
+          "producer": "infra-design",
+          "revisions": {
+            "aurum-web": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          "outcome": "complete",
+          "walked": ["teacher-home", "teacher-bank"],
+          "seeds": []
+        },
+        {
+          "unit": "teacher-home",
+          "rule": "LOOK-07",
+          "action": "none",
+          "band": "wide",
+          "sev": "sev3",
+          "replay": {
+            "kind": "none"
+          },
+          "count": 1,
+          "file": false
+        }
+      ]
+    },
+    {
+      "name": "a line that is not JSON",
+      "lines": [
+        {
+          "v": 1,
+          "lane": "layout",
+          "producer": "web-layout",
+          "revisions": {
+            "aurum-web": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          "outcome": "complete",
+          "walked": ["teacher-home", "teacher-bank"],
+          "seeds": []
+        },
+        "{\"unit\": "
+      ],
+      "problem": {
+        "line": 2,
+        "code": "json"
+      }
+    },
+    {
+      "name": "an empty line between findings",
+      "lines": [
+        {
+          "v": 1,
+          "lane": "layout",
+          "producer": "web-layout",
+          "revisions": {
+            "aurum-web": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          "outcome": "complete",
+          "walked": ["teacher-home", "teacher-bank"],
+          "seeds": []
+        },
+        "",
+        {
+          "unit": "teacher-home",
+          "rule": "overflow-x",
+          "action": "none",
+          "band": "wide",
+          "sev": "sev2",
+          "replay": {
+            "kind": "screen",
+            "id": "teacher-home 1366"
+          },
+          "count": 1,
+          "file": true
+        }
+      ],
+      "problem": {
+        "line": 2,
+        "code": "json"
+      }
+    },
+    {
+      "name": "an empty file",
+      "lines": [""],
+      "problem": {
+        "line": 1,
+        "code": "json"
+      }
+    },
+    {
+      "name": "a run that is a list",
+      "lines": [[1]],
+      "problem": {
+        "line": 1,
+        "code": "run-keys"
+      }
+    },
+    {
+      "name": "a run with an extra key",
+      "lines": [
+        {
+          "v": 1,
+          "lane": "layout",
+          "producer": "web-layout",
+          "revisions": {
+            "aurum-web": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          "outcome": "complete",
+          "walked": ["teacher-home", "teacher-bank"],
+          "seeds": [],
+          "note": "Maria Gonzalez"
+        }
+      ],
+      "problem": {
+        "line": 1,
+        "code": "run-keys"
+      }
+    },
+    {
+      "name": "a run without its seeds",
+      "lines": [
+        {
+          "v": 1,
+          "lane": "layout",
+          "producer": "web-layout",
+          "revisions": {
+            "aurum-web": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          "outcome": "complete",
+          "walked": ["teacher-home", "teacher-bank"]
+        }
+      ],
+      "problem": {
+        "line": 1,
+        "code": "run-keys"
+      }
+    },
+    {
+      "name": "another format number",
+      "lines": [
+        {
+          "v": 2,
+          "lane": "layout",
+          "producer": "web-layout",
+          "revisions": {
+            "aurum-web": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          "outcome": "complete",
+          "walked": ["teacher-home", "teacher-bank"],
+          "seeds": []
+        }
+      ],
+      "problem": {
+        "line": 1,
+        "code": "v"
+      }
+    },
+    {
+      "name": "a true where the format number goes",
+      "lines": [
+        {
+          "v": true,
+          "lane": "layout",
+          "producer": "web-layout",
+          "revisions": {
+            "aurum-web": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          "outcome": "complete",
+          "walked": ["teacher-home", "teacher-bank"],
+          "seeds": []
+        }
+      ],
+      "problem": {
+        "line": 1,
+        "code": "v"
+      }
+    },
+    {
+      "name": "an unknown producer",
+      "lines": [
+        {
+          "v": 1,
+          "lane": "layout",
+          "producer": "Maria Gonzalez",
+          "revisions": {
+            "aurum-web": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          "outcome": "complete",
+          "walked": ["teacher-home", "teacher-bank"],
+          "seeds": []
+        }
+      ],
+      "problem": {
+        "line": 1,
+        "code": "producer"
+      }
+    },
+    {
+      "name": "a producer that is an inherited name",
+      "lines": [
+        {
+          "v": 1,
+          "lane": "layout",
+          "producer": "constructor",
+          "revisions": {
+            "aurum-web": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          "outcome": "complete",
+          "walked": ["teacher-home", "teacher-bank"],
+          "seeds": []
+        }
+      ],
+      "problem": {
+        "line": 1,
+        "code": "producer"
+      }
+    },
+    {
+      "name": "a producer of another lane",
+      "lines": [
+        {
+          "v": 1,
+          "lane": "lab",
+          "producer": "web-layout",
+          "revisions": {
+            "aurum-web": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          "outcome": "complete",
+          "walked": ["teacher-home", "teacher-bank"],
+          "seeds": []
+        }
+      ],
+      "problem": {
+        "line": 1,
+        "code": "lane"
+      }
+    },
+    {
+      "name": "a short sha",
+      "lines": [
+        {
+          "v": 1,
+          "lane": "layout",
+          "producer": "web-layout",
+          "revisions": {
+            "aurum-web": "abc1234"
+          },
+          "outcome": "complete",
+          "walked": ["teacher-home", "teacher-bank"],
+          "seeds": []
+        }
+      ],
+      "problem": {
+        "line": 1,
+        "code": "revisions"
+      }
+    },
+    {
+      "name": "a sha with a line break after it",
+      "lines": [
+        {
+          "v": 1,
+          "lane": "layout",
+          "producer": "web-layout",
+          "revisions": {
+            "aurum-web": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\n"
+          },
+          "outcome": "complete",
+          "walked": ["teacher-home", "teacher-bank"],
+          "seeds": []
+        }
+      ],
+      "problem": {
+        "line": 1,
+        "code": "revisions"
+      }
+    },
+    {
+      "name": "no sha for the repository of the ID list",
+      "lines": [
+        {
+          "v": 1,
+          "lane": "design",
+          "producer": "infra-design",
+          "revisions": {
+            "aurum-infra": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          "outcome": "complete",
+          "walked": ["teacher-home", "teacher-bank"],
+          "seeds": []
+        }
+      ],
+      "problem": {
+        "line": 1,
+        "code": "revisions"
+      }
+    },
+    {
+      "name": "an unknown repository",
+      "lines": [
+        {
+          "v": 1,
+          "lane": "layout",
+          "producer": "web-layout",
+          "revisions": {
+            "aurum-web": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "Maria Gonzalez": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          "outcome": "complete",
+          "walked": ["teacher-home", "teacher-bank"],
+          "seeds": []
+        }
+      ],
+      "problem": {
+        "line": 1,
+        "code": "revisions"
+      }
+    },
+    {
+      "name": "an outcome outside the enum",
+      "lines": [
+        {
+          "v": 1,
+          "lane": "layout",
+          "producer": "web-layout",
+          "revisions": {
+            "aurum-web": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          "outcome": "capped",
+          "walked": ["teacher-home", "teacher-bank"],
+          "seeds": []
+        }
+      ],
+      "problem": {
+        "line": 1,
+        "code": "outcome"
+      }
+    },
+    {
+      "name": "a walked unit that is not listed",
+      "lines": [
+        {
+          "v": 1,
+          "lane": "layout",
+          "producer": "web-layout",
+          "revisions": {
+            "aurum-web": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          "outcome": "complete",
+          "walked": ["Maria Gonzalez"],
+          "seeds": []
+        }
+      ],
+      "problem": {
+        "line": 1,
+        "code": "walked"
+      }
+    },
+    {
+      "name": "a walked unit that is a list",
+      "lines": [
+        {
+          "v": 1,
+          "lane": "layout",
+          "producer": "web-layout",
+          "revisions": {
+            "aurum-web": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          "outcome": "complete",
+          "walked": [["teacher-home"]],
+          "seeds": []
+        }
+      ],
+      "problem": {
+        "line": 1,
+        "code": "walked"
+      }
+    },
+    {
+      "name": "a negative seed",
+      "lines": [
+        {
+          "v": 1,
+          "lane": "layout",
+          "producer": "web-layout",
+          "revisions": {
+            "aurum-web": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          "outcome": "complete",
+          "walked": ["teacher-home", "teacher-bank"],
+          "seeds": [-1]
+        }
+      ],
+      "problem": {
+        "line": 1,
+        "code": "seeds"
+      }
+    },
+    {
+      "name": "a seed that is text",
+      "lines": [
+        {
+          "v": 1,
+          "lane": "layout",
+          "producer": "web-layout",
+          "revisions": {
+            "aurum-web": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          "outcome": "complete",
+          "walked": ["teacher-home", "teacher-bank"],
+          "seeds": ["Maria Gonzalez"]
+        }
+      ],
+      "problem": {
+        "line": 1,
+        "code": "seeds"
+      }
+    },
+    {
+      "name": "a true among the seeds",
+      "lines": [
+        {
+          "v": 1,
+          "lane": "layout",
+          "producer": "web-layout",
+          "revisions": {
+            "aurum-web": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          "outcome": "complete",
+          "walked": ["teacher-home", "teacher-bank"],
+          "seeds": [true]
+        }
+      ],
+      "problem": {
+        "line": 1,
+        "code": "seeds"
+      }
+    },
+    {
+      "name": "a finding with an extra key",
+      "lines": [
+        {
+          "v": 1,
+          "lane": "layout",
+          "producer": "web-layout",
+          "revisions": {
+            "aurum-web": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          "outcome": "complete",
+          "walked": ["teacher-home", "teacher-bank"],
+          "seeds": []
+        },
+        {
+          "unit": "teacher-home",
+          "rule": "overflow-x",
+          "action": "none",
+          "band": "wide",
+          "sev": "sev2",
+          "replay": {
+            "kind": "screen",
+            "id": "teacher-home 1366"
+          },
+          "count": 1,
+          "file": true,
+          "title": "Maria Gonzalez"
+        }
+      ],
+      "problem": {
+        "line": 2,
+        "code": "finding-keys"
+      }
+    },
+    {
+      "name": "a finding without its count",
+      "lines": [
+        {
+          "v": 1,
+          "lane": "layout",
+          "producer": "web-layout",
+          "revisions": {
+            "aurum-web": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          "outcome": "complete",
+          "walked": ["teacher-home", "teacher-bank"],
+          "seeds": []
+        },
+        {
+          "unit": "teacher-home",
+          "rule": "overflow-x",
+          "action": "none",
+          "band": "wide",
+          "sev": "sev2",
+          "replay": {
+            "kind": "screen",
+            "id": "teacher-home 1366"
+          },
+          "file": true
+        }
+      ],
+      "problem": {
+        "line": 2,
+        "code": "finding-keys"
+      }
+    },
+    {
+      "name": "a name in unit",
+      "lines": [
+        {
+          "v": 1,
+          "lane": "layout",
+          "producer": "web-layout",
+          "revisions": {
+            "aurum-web": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          "outcome": "complete",
+          "walked": ["teacher-home", "teacher-bank"],
+          "seeds": []
+        },
+        {
+          "unit": "Maria Gonzalez",
+          "rule": "overflow-x",
+          "action": "none",
+          "band": "wide",
+          "sev": "sev2",
+          "replay": {
+            "kind": "screen",
+            "id": "teacher-home 1366"
+          },
+          "count": 1,
+          "file": true
+        }
+      ],
+      "problem": {
+        "line": 2,
+        "code": "unit"
+      }
+    },
+    {
+      "name": "a name in rule",
+      "lines": [
+        {
+          "v": 1,
+          "lane": "layout",
+          "producer": "web-layout",
+          "revisions": {
+            "aurum-web": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          "outcome": "complete",
+          "walked": ["teacher-home", "teacher-bank"],
+          "seeds": []
+        },
+        {
+          "unit": "teacher-home",
+          "rule": "Maria Gonzalez",
+          "action": "none",
+          "band": "wide",
+          "sev": "sev2",
+          "replay": {
+            "kind": "screen",
+            "id": "teacher-home 1366"
+          },
+          "count": 1,
+          "file": true
+        }
+      ],
+      "problem": {
+        "line": 2,
+        "code": "rule"
+      }
+    },
+    {
+      "name": "a name in action",
+      "lines": [
+        {
+          "v": 1,
+          "lane": "layout",
+          "producer": "web-layout",
+          "revisions": {
+            "aurum-web": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          "outcome": "complete",
+          "walked": ["teacher-home", "teacher-bank"],
+          "seeds": []
+        },
+        {
+          "unit": "teacher-home",
+          "rule": "overflow-x",
+          "action": "Maria Gonzalez",
+          "band": "wide",
+          "sev": "sev2",
+          "replay": {
+            "kind": "screen",
+            "id": "teacher-home 1366"
+          },
+          "count": 1,
+          "file": true
+        }
+      ],
+      "problem": {
+        "line": 2,
+        "code": "action"
+      }
+    },
+    {
+      "name": "a unit that is an object",
+      "lines": [
+        {
+          "v": 1,
+          "lane": "layout",
+          "producer": "web-layout",
+          "revisions": {
+            "aurum-web": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          "outcome": "complete",
+          "walked": ["teacher-home", "teacher-bank"],
+          "seeds": []
+        },
+        {
+          "unit": {
+            "a": 1
+          },
+          "rule": "overflow-x",
+          "action": "none",
+          "band": "wide",
+          "sev": "sev2",
+          "replay": {
+            "kind": "screen",
+            "id": "teacher-home 1366"
+          },
+          "count": 1,
+          "file": true
+        }
+      ],
+      "problem": {
+        "line": 2,
+        "code": "unit"
+      }
+    },
+    {
+      "name": "a band outside the enum",
+      "lines": [
+        {
+          "v": 1,
+          "lane": "layout",
+          "producer": "web-layout",
+          "revisions": {
+            "aurum-web": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          "outcome": "complete",
+          "walked": ["teacher-home", "teacher-bank"],
+          "seeds": []
+        },
+        {
+          "unit": "teacher-home",
+          "rule": "overflow-x",
+          "action": "none",
+          "band": "1366",
+          "sev": "sev2",
+          "replay": {
+            "kind": "screen",
+            "id": "teacher-home 1366"
+          },
+          "count": 1,
+          "file": true
+        }
+      ],
+      "problem": {
+        "line": 2,
+        "code": "band"
+      }
+    },
+    {
+      "name": "a severity outside the enum",
+      "lines": [
+        {
+          "v": 1,
+          "lane": "layout",
+          "producer": "web-layout",
+          "revisions": {
+            "aurum-web": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          "outcome": "complete",
+          "walked": ["teacher-home", "teacher-bank"],
+          "seeds": []
+        },
+        {
+          "unit": "teacher-home",
+          "rule": "overflow-x",
+          "action": "none",
+          "band": "wide",
+          "sev": "sev4",
+          "replay": {
+            "kind": "screen",
+            "id": "teacher-home 1366"
+          },
+          "count": 1,
+          "file": true
+        }
+      ],
+      "problem": {
+        "line": 2,
+        "code": "sev"
+      }
+    },
+    {
+      "name": "a name in replay",
+      "lines": [
+        {
+          "v": 1,
+          "lane": "layout",
+          "producer": "web-layout",
+          "revisions": {
+            "aurum-web": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          "outcome": "complete",
+          "walked": ["teacher-home", "teacher-bank"],
+          "seeds": []
+        },
+        {
+          "unit": "teacher-home",
+          "rule": "overflow-x",
+          "action": "none",
+          "band": "wide",
+          "sev": "sev2",
+          "replay": {
+            "kind": "screen",
+            "id": "Maria Gonzalez"
+          },
+          "count": 1,
+          "file": true
+        }
+      ],
+      "problem": {
+        "line": 2,
+        "code": "replay"
+      }
+    },
+    {
+      "name": "a name and a number in replay",
+      "lines": [
+        {
+          "v": 1,
+          "lane": "layout",
+          "producer": "web-layout",
+          "revisions": {
+            "aurum-web": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          "outcome": "complete",
+          "walked": ["teacher-home", "teacher-bank"],
+          "seeds": []
+        },
+        {
+          "unit": "teacher-home",
+          "rule": "overflow-x",
+          "action": "none",
+          "band": "wide",
+          "sev": "sev2",
+          "replay": {
+            "kind": "screen",
+            "id": "Maria Gonzalez 1366"
+          },
+          "count": 1,
+          "file": true
+        }
+      ],
+      "problem": {
+        "line": 2,
+        "code": "replay"
+      }
+    },
+    {
+      "name": "a listed ID with no number in replay",
+      "lines": [
+        {
+          "v": 1,
+          "lane": "layout",
+          "producer": "web-layout",
+          "revisions": {
+            "aurum-web": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          "outcome": "complete",
+          "walked": ["teacher-home", "teacher-bank"],
+          "seeds": []
+        },
+        {
+          "unit": "teacher-home",
+          "rule": "overflow-x",
+          "action": "none",
+          "band": "wide",
+          "sev": "sev2",
+          "replay": {
+            "kind": "screen",
+            "id": "teacher-home"
+          },
+          "count": 1,
+          "file": true
+        }
+      ],
+      "problem": {
+        "line": 2,
+        "code": "replay"
+      }
+    },
+    {
+      "name": "an unknown replay kind",
+      "lines": [
+        {
+          "v": 1,
+          "lane": "layout",
+          "producer": "web-layout",
+          "revisions": {
+            "aurum-web": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          "outcome": "complete",
+          "walked": ["teacher-home", "teacher-bank"],
+          "seeds": []
+        },
+        {
+          "unit": "teacher-home",
+          "rule": "overflow-x",
+          "action": "none",
+          "band": "wide",
+          "sev": "sev2",
+          "replay": {
+            "kind": "Maria Gonzalez",
+            "id": "1"
+          },
+          "count": 1,
+          "file": true
+        }
+      ],
+      "problem": {
+        "line": 2,
+        "code": "replay"
+      }
+    },
+    {
+      "name": "a replay of none that carries an ID",
+      "lines": [
+        {
+          "v": 1,
+          "lane": "layout",
+          "producer": "web-layout",
+          "revisions": {
+            "aurum-web": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          "outcome": "complete",
+          "walked": ["teacher-home", "teacher-bank"],
+          "seeds": []
+        },
+        {
+          "unit": "teacher-home",
+          "rule": "overflow-x",
+          "action": "none",
+          "band": "wide",
+          "sev": "sev2",
+          "replay": {
+            "kind": "none",
+            "id": "Maria Gonzalez"
+          },
+          "count": 1,
+          "file": true
+        }
+      ],
+      "problem": {
+        "line": 2,
+        "code": "replay"
+      }
+    },
+    {
+      "name": "a replay number with a line break after it",
+      "lines": [
+        {
+          "v": 1,
+          "lane": "layout",
+          "producer": "web-layout",
+          "revisions": {
+            "aurum-web": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          "outcome": "complete",
+          "walked": ["teacher-home", "teacher-bank"],
+          "seeds": []
+        },
+        {
+          "unit": "teacher-home",
+          "rule": "overflow-x",
+          "action": "none",
+          "band": "wide",
+          "sev": "sev2",
+          "replay": {
+            "kind": "seed",
+            "id": "41\n"
+          },
+          "count": 1,
+          "file": true
+        }
+      ],
+      "problem": {
+        "line": 2,
+        "code": "replay"
+      }
+    },
+    {
+      "name": "a count of zero",
+      "lines": [
+        {
+          "v": 1,
+          "lane": "layout",
+          "producer": "web-layout",
+          "revisions": {
+            "aurum-web": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          "outcome": "complete",
+          "walked": ["teacher-home", "teacher-bank"],
+          "seeds": []
+        },
+        {
+          "unit": "teacher-home",
+          "rule": "overflow-x",
+          "action": "none",
+          "band": "wide",
+          "sev": "sev2",
+          "replay": {
+            "kind": "screen",
+            "id": "teacher-home 1366"
+          },
+          "count": 0,
+          "file": true
+        }
+      ],
+      "problem": {
+        "line": 2,
+        "code": "count"
+      }
+    },
+    {
+      "name": "a true for the count",
+      "lines": [
+        {
+          "v": 1,
+          "lane": "layout",
+          "producer": "web-layout",
+          "revisions": {
+            "aurum-web": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          "outcome": "complete",
+          "walked": ["teacher-home", "teacher-bank"],
+          "seeds": []
+        },
+        {
+          "unit": "teacher-home",
+          "rule": "overflow-x",
+          "action": "none",
+          "band": "wide",
+          "sev": "sev2",
+          "replay": {
+            "kind": "screen",
+            "id": "teacher-home 1366"
+          },
+          "count": true,
+          "file": true
+        }
+      ],
+      "problem": {
+        "line": 2,
+        "code": "count"
+      }
+    },
+    {
+      "name": "a file flag that is text",
+      "lines": [
+        {
+          "v": 1,
+          "lane": "layout",
+          "producer": "web-layout",
+          "revisions": {
+            "aurum-web": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          "outcome": "complete",
+          "walked": ["teacher-home", "teacher-bank"],
+          "seeds": []
+        },
+        {
+          "unit": "teacher-home",
+          "rule": "overflow-x",
+          "action": "none",
+          "band": "wide",
+          "sev": "sev2",
+          "replay": {
+            "kind": "screen",
+            "id": "teacher-home 1366"
+          },
+          "count": 1,
+          "file": "true"
+        }
+      ],
+      "problem": {
+        "line": 2,
+        "code": "file"
+      }
+    },
+    {
+      "name": "an issue that is text",
+      "lines": [
+        {
+          "v": 1,
+          "lane": "layout",
+          "producer": "web-layout",
+          "revisions": {
+            "aurum-web": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          "outcome": "complete",
+          "walked": ["teacher-home", "teacher-bank"],
+          "seeds": []
+        },
+        {
+          "unit": "teacher-home",
+          "rule": "overflow-x",
+          "action": "none",
+          "band": "wide",
+          "sev": "sev2",
+          "replay": {
+            "kind": "screen",
+            "id": "teacher-home 1366"
+          },
+          "count": 1,
+          "file": true,
+          "issue": "Maria Gonzalez"
+        }
+      ],
+      "problem": {
+        "line": 2,
+        "code": "issue"
+      }
+    },
+    {
+      "name": "a bad line after a good one",
+      "lines": [
+        {
+          "v": 1,
+          "lane": "layout",
+          "producer": "web-layout",
+          "revisions": {
+            "aurum-web": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          "outcome": "complete",
+          "walked": ["teacher-home", "teacher-bank"],
+          "seeds": []
+        },
+        {
+          "unit": "teacher-home",
+          "rule": "overflow-x",
+          "action": "none",
+          "band": "wide",
+          "sev": "sev2",
+          "replay": {
+            "kind": "screen",
+            "id": "teacher-home 1366"
+          },
+          "count": 1,
+          "file": true
+        },
+        {
+          "unit": "Maria Gonzalez",
+          "rule": "overflow-x",
+          "action": "none",
+          "band": "wide",
+          "sev": "sev2",
+          "replay": {
+            "kind": "screen",
+            "id": "teacher-home 1366"
+          },
+          "count": 1,
+          "file": true
+        }
+      ],
+      "problem": {
+        "line": 3,
+        "code": "unit"
+      }
+    },
+    {
+      "name": "a name behind a duplicate key in a finding",
+      "lines": [
+        {
+          "v": 1,
+          "lane": "layout",
+          "producer": "web-layout",
+          "revisions": {
+            "aurum-web": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          "outcome": "complete",
+          "walked": ["teacher-home", "teacher-bank"],
+          "seeds": []
+        },
+        "{\"unit\":\"Maria Gonzalez\",\"unit\":\"teacher-home\",\"rule\":\"overflow-x\",\"action\":\"none\",\"band\":\"wide\",\"sev\":\"sev2\",\"replay\":{\"kind\":\"screen\",\"id\":\"teacher-home 1366\"},\"count\":1,\"file\":true}"
+      ],
+      "problem": {
+        "line": 2,
+        "code": "json"
+      }
+    },
+    {
+      "name": "a name behind a duplicate key in the run",
+      "lines": [
+        "{\"lane\":\"Maria Gonzalez\",\"v\":1,\"lane\":\"layout\",\"producer\":\"web-layout\",\"revisions\":{\"aurum-web\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"},\"outcome\":\"complete\",\"walked\":[\"teacher-home\",\"teacher-bank\"],\"seeds\":[]}"
+      ],
+      "problem": {
+        "line": 1,
+        "code": "json"
+      }
+    },
+    {
+      "name": "a name behind a duplicate key in replay",
+      "lines": [
+        {
+          "v": 1,
+          "lane": "layout",
+          "producer": "web-layout",
+          "revisions": {
+            "aurum-web": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          "outcome": "complete",
+          "walked": ["teacher-home", "teacher-bank"],
+          "seeds": []
+        },
+        "{\"unit\":\"teacher-home\",\"rule\":\"overflow-x\",\"action\":\"none\",\"band\":\"wide\",\"sev\":\"sev2\",\"replay\":{\"id\":\"Maria Gonzalez\",\"kind\":\"screen\",\"id\":\"teacher-home 1366\"},\"count\":1,\"file\":true}"
+      ],
+      "problem": {
+        "line": 2,
+        "code": "json"
+      }
+    },
+    {
+      "name": "a count written as 1.0",
+      "lines": [
+        {
+          "v": 1,
+          "lane": "layout",
+          "producer": "web-layout",
+          "revisions": {
+            "aurum-web": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          "outcome": "complete",
+          "walked": ["teacher-home", "teacher-bank"],
+          "seeds": []
+        },
+        "{\"unit\":\"teacher-home\",\"rule\":\"overflow-x\",\"action\":\"none\",\"band\":\"wide\",\"sev\":\"sev2\",\"replay\":{\"kind\":\"screen\",\"id\":\"teacher-home 1366\"},\"count\":1.0,\"file\":true}"
+      ],
+      "problem": {
+        "line": 2,
+        "code": "json"
+      }
+    },
+    {
+      "name": "a count written as 1e0",
+      "lines": [
+        {
+          "v": 1,
+          "lane": "layout",
+          "producer": "web-layout",
+          "revisions": {
+            "aurum-web": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          "outcome": "complete",
+          "walked": ["teacher-home", "teacher-bank"],
+          "seeds": []
+        },
+        "{\"unit\":\"teacher-home\",\"rule\":\"overflow-x\",\"action\":\"none\",\"band\":\"wide\",\"sev\":\"sev2\",\"replay\":{\"kind\":\"screen\",\"id\":\"teacher-home 1366\"},\"count\":1e0,\"file\":true}"
+      ],
+      "problem": {
+        "line": 2,
+        "code": "json"
+      }
+    },
+    {
+      "name": "a space after a comma",
+      "lines": [
+        {
+          "v": 1,
+          "lane": "layout",
+          "producer": "web-layout",
+          "revisions": {
+            "aurum-web": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          "outcome": "complete",
+          "walked": ["teacher-home", "teacher-bank"],
+          "seeds": []
+        },
+        "{\"unit\": \"teacher-home\", \"rule\": \"overflow-x\", \"action\": \"none\", \"band\": \"wide\", \"sev\": \"sev2\", \"replay\": {\"kind\": \"screen\", \"id\": \"teacher-home 1366\"}, \"count\": 1, \"file\": true}"
+      ],
+      "problem": {
+        "line": 2,
+        "code": "json"
+      }
+    }
+  ]
+}

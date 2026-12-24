@@ -184,6 +184,23 @@ gate's mode in `quality/gates.json` (`"pr-evidence": { "mode": "report" }`). It 
 for every open PR before a ruleset first requires the status). Other repos copy it, replacing the last step with an
 install of the pinned tag (`npm install --prefix "$RUNNER_TEMP/gates" --ignore-scripts <tarball>`).
 
+## Findings record (`findings`, DS-133 §4.13.1, step RD-8a)
+
+`aurum-gates findings write --in <facts.json> --out <findings.jsonl> [--ids <file>]` turns a lane's facts, `{ "run": {…},
+"findings": […] }` without `v`, into the record the factory's collector reads; it writes nothing when any value is refused.
+`aurum-gates findings check <findings.jsonl> [--ids <file>]` exits 1 with the line and a fixed code (`line 3: unit`), never the
+value. The job uploads the file as the artifact `factory-findings-<producer>`, on `main` only.
+
+- **ID list:** `quality/finding-ids.json` (`--ids` for another file), exactly `{ "units", "rules", "actions", "cells" }`, each a
+  list of IDs matching `^[A-Za-z0-9 _.:/{}@|+-]{1,160}$`. `unit`, `rule`, `action` and `walked` must be in it (`action` may be `none`).
+- **Replay:** `{ "kind", "id" }` with kind `seed`, `trace`, `cell`, `case` or `screen`; the ID is a number, or a listed unit or
+  cell, one space and a number (the seed, or the width for `screen`): `teacher-home 1366`. A finding with no replay has
+  `{ "kind": "none" }`. One defect at three widths is three lines; the collector joins them.
+- **Lanes and producers** are `PRODUCERS` in `src/findings.mjs`; a new one is added there and in `lanes.json` of isomorph-workspace.
+- **Lines** are exactly what `JSON.stringify` makes; `check` refuses a duplicate key, extra space or `1.0`, which could hide a text.
+- **Cases:** `test/fixtures/findings-cases.json` is shared. isomorph-workspace copies it byte for byte and runs its own
+  validator over it, so a change here needs the same change there.
+
 ## Nightly issue (`nightly-issue`, pipeline audit F2)
 
 `aurum-gates nightly-issue --fingerprint <slug> --title <text> [--detail <text>]` (needs `GITHUB_TOKEN` with `issues: write`,
@@ -229,6 +246,7 @@ Moved from `CLAUDE.md` so the always-loaded file stays small (context reduction,
 | `src/tail.mjs`                            | The redacted, neutralised log tail of a failed job for the `ci-red` issue (DS-133 §4.4a)                                                |
 | `src/rerun-relay.mjs`                     | The label relay: one bounded rerun on request (DS-133 §4.4a)                                                                            |
 | `src/ci-red.mjs`                          | `report-failure`: the plan for one finished run (fingerprint, severity, grouping, close, reopen, flaky, rerun) (self-healing CI step A) |
+| `src/findings.mjs`                        | The findings record: `findings write` and `findings check` (DS-133 §4.13.1)                                                             |
 | `src/tighten.mjs`                         | `tighten`: baselines move down only                                                                                                     |
 | `src/reuse.mjs`, `src/shared-pieces.json` | The shared-pieces table and its ESLint fragment `sharedPieces()` (G4, step 6.155); `src/gates/duplication.mjs` is the jscpd ratchet     |
 | `src/eslint.mjs`, `src/gates/`            | The ban-list ESLint config (`bans()`), the `lint-bans` and `suppressions` gates, and the registry of gates (each gate step adds one)    |

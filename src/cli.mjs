@@ -1,11 +1,12 @@
 // The `aurum-gates` command (DS-059 §4.1). Exit codes: 0 clean (or findings in `report`), 1 findings, 2 the gate could
 // not run (a bad command, an unknown gate, a crash, a missing or broken file).
-import { appendFileSync, existsSync, readFileSync } from 'node:fs';
-import { join, relative, resolve } from 'node:path';
+import { appendFileSync, existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+import { dirname, join, relative, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { EXIT_BROKEN, EXIT_FINDINGS, GATES_FILE, countFailures, finish, modeOf, readJson, runGate } from './gate.mjs';
 import { GATES } from './gates/index.mjs';
 import { run as runEvidence } from './evidence.mjs';
+import { IDS_FILE, MAX_BYTES, problemOf, render } from './findings.mjs';
 import { flakeRecords, readDir } from './flakes.mjs';
 import { githubApi, hunt } from './hunt.mjs';
 import { LEDGER_FILE, initLedger, readLedger, verdict } from './ledger.mjs';
@@ -18,7 +19,7 @@ import { nightlyGreen, nightlyIssue } from './nightly.mjs';
 import { fileIssues, scan } from './sast.mjs';
 import { initBaseline, tighten } from './tighten.mjs';
 
-const USAGE = `usage: aurum-gates run <gate> | tighten <gate> | init <gate> | pr-evidence [--all] | sast-issues | report-failure | rerun-relay | nightly-issue --fingerprint <slug> (--title <text> [--detail <text>] | --green) | flake-hunt --repo <owner/name> [--days <n>] [--workflow <file>] [--dry-run] [--init-ledger] | regression-proof --test <path>::<name> [--base <ref>] [--runner vitest|playwright] | flake-probe [--base <ref>] [--runner vitest|playwright] [--cap <n>] [--grep-invert <re>] | flake-record --repo <r> --sha <s> --run <url> <firstDir> <lastDir> | baseline-guard [--base <ref>] [--report=<label>] [--config <module>]`;
+const USAGE = `usage: aurum-gates run <gate> | tighten <gate> | init <gate> | pr-evidence [--all] | sast-issues | report-failure | rerun-relay | nightly-issue --fingerprint <slug> (--title <text> [--detail <text>] | --green) | flake-hunt --repo <owner/name> [--days <n>] [--workflow <file>] [--dry-run] [--init-ledger] | regression-proof --test <path>::<name> [--base <ref>] [--runner vitest|playwright] | flake-probe [--base <ref>] [--runner vitest|playwright] [--cap <n>] [--grep-invert <re>] | flake-record --repo <r> --sha <s> --run <url> <firstDir> <lastDir> | findings check <file> [--ids <file>] | findings write --in <facts.json> --out <file> [--ids <file>] | baseline-guard [--base <ref>] [--report=<label>] [--config <module>]`;
 
 /** Whether quality/gates.json lists the gate. A missing file or entry is false; an unreadable file still throws. */
 const hasEntry = (root, gate) => existsSync(join(root, GATES_FILE)) && Object.hasOwn(readJson(root, GATES_FILE), gate);
@@ -57,6 +58,32 @@ export async function main(argv, { root = process.cwd(), gates = GATES, hunter, 
     const records = flakeRecords({ repo: opt('repo'), sha: opt('sha'), run: opt('run'), first, last });
     const summary = `aurum-gates flake-record: ${records.length} record(s)`;
     return { code: 0, summary, text: [...records.map((r) => JSON.stringify(r)), summary].join('\n') };
+  }
+  if (command === 'findings') {
+    const args = argv.slice(2);
+    const opt = (n) => (args.includes(`--${n}`) ? args[args.indexOf(`--${n}`) + 1] : undefined);
+    const files = args.filter((a, i) => !a.startsWith('--') && !args[i - 1]?.startsWith('--'));
+    if (name === 'check' ? files.length !== 1 : name !== 'write' || !opt('in') || !opt('out'))
+      return broken('findings needs `check <file>` or `write --in <facts.json> --out <file>`');
+    try {
+      const at = (f) => relative(root, resolve(root, f)); // an absolute path works too
+      const ids = readJson(root, at(opt('ids') ?? IDS_FILE));
+      if (name === 'write') {
+        const text = render(readJson(root, at(opt('in'))), ids);
+        const out = resolve(root, opt('out'));
+        mkdirSync(dirname(out), { recursive: true });
+        writeFileSync(out, text);
+        const summary = `findings: ${text.split('\n').length - 2} finding(s) written`;
+        return { code: 0, summary, text: summary };
+      }
+      const path = resolve(root, files[0]);
+      const bad =
+        statSync(path).size > MAX_BYTES ? { line: 0, code: 'too-big' } : problemOf(readFileSync(path, 'utf8'), ids);
+      const summary = bad ? `findings ✗ line ${bad.line}: ${bad.code}` : 'findings: valid';
+      return { code: bad ? EXIT_FINDINGS : 0, summary, text: summary };
+    } catch (error) {
+      return broken(`findings: ${error.message}`);
+    }
   }
   if (command === 'sast-issues') {
     try {
