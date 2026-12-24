@@ -31,6 +31,7 @@ describe('redact: a failing fixture per pattern', () => {
     'flag with a value': 'run --token hunter2abc',
     'flag with a prefix': 'run --db-password hunter2abc',
     basic: 'sent Basic dXNlcjpodW50ZXIy',
+    'basic in capitals': 'sent BASIC dXNlcjpodW50ZXIy',
     'GitHub token after an underscore': 'x_ghs_abcdefghijklmnopqrst',
     'AWS key id after an underscore': 'x_AKIAABCDEFGHIJKLMNOP',
     'Google client secret': 'GOCSPX-abcdefghijklmnop',
@@ -83,7 +84,7 @@ describe('redact: passing fixtures and allowances', () => {
       return process.cpuUsage().user - start;
     };
     // A quadratic pattern needs minutes for a line of this length; a linear one needs milliseconds.
-    for (const unit of ['a', 'a-', 'a@', '://a', 'token', 'token   ', '--token ', 'aB1/'])
+    for (const unit of ['a', 'a-', 'eyJ', '-eyJ', 'a@', '://a', 'token', 'token   ', '--token ', 'aB1/'])
       assert.ok(time(unit, 800_000) < 2_000_000, `${unit} is not linear`);
   });
   it('strips ANSI colour', () => assert.equal(redact('\u001b[31mFAIL\u001b[0m x'), 'FAIL x'));

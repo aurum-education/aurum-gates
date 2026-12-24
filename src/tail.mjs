@@ -24,13 +24,13 @@ const NAMED = new RegExp(`(?:${NAMES})[\\w-]{0,40}[\\\\"'\\]]{0,4}\\s*[:=]\\s*\\
 const LINE_PATTERNS = [
   /(?:ghp|gho|ghs|ghu|ghr|github_pat)_[A-Za-z0-9_]{20,}/, // GitHub tokens
   /\bBearer\s+[A-Za-z0-9._~+/=-]{8,}/i,
-  /\b[Bb]asic\s+(?=[A-Za-z0-9+/]*(?:[a-z][A-Z]|[0-9=]))[A-Za-z0-9+/]{8,}/, // base64, not a word
+  /\b(?:[Bb]asic|BASIC)\s+(?=[A-Za-z0-9+/]*(?:[a-z][A-Z]|[0-9=]))[A-Za-z0-9+/]{8,}/, // base64, not a word
   // A named value: `NODE_AUTH_TOKEN=x`, `accessToken: x`, `"token": "x"`, and the same inside a JSON string.
   NAMED,
   new RegExp(`--[\\w-]{0,40}(?:${NAMES})[\\w-]{0,40}\\s+\\S`, 'i'), // `--token x` in an echoed command line
   /:\/\/[^\s/:@]*:[^\s/@]+@/, // URL with credentials, the user may be empty
   /[A-Za-z0-9._%+-]@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/, // email
-  /eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]*/, // JWT
+  /eyJ[A-Za-z0-9_-]{8,}/, // JWT, by its first part
   /\b[0-9a-f]{32,}\b/i, // long hex
   /\b(?:sk|pk|rk)-[A-Za-z0-9_-]{10,}/, // API keys with a prefix
   /(?:sk|pk|rk)_(?:live|test)_[A-Za-z0-9]{8,}|whsec_[A-Za-z0-9+/=]{8,}/, // Stripe
