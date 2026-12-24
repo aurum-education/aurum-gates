@@ -16,6 +16,26 @@ describe('redact: a failing fixture per pattern', () => {
     'Azure account key': 'AccountName=x;AccountKey=abcdEFGH1234==',
     'Stripe key': 'charge sk_live_51Habcdefghijk',
     'Stripe webhook secret': 'hook whsec_abcdefghijklmnop',
+    'aligned output': `password${' '.repeat(400)}: x`,
+    'key encryption key': 'STAMP_KEK=x',
+    'signing key': 'signing_key=x',
+    'encryption key': 'encryptionKey: x',
+    'master key': 'MASTER_KEY=x',
+    'shared key': 'SharedKey=x',
+    'pwd name': 'DB_PWD=x',
+    passphrase: 'passphrase: x',
+    credential: 'credential: x',
+    'connection string': 'connectionString=x',
+    cookie: 'cookie: session=x',
+    'TOTP seed': 'totp_seed=x',
+    'flag with a value': 'run --token hunter2abc',
+    'flag with a prefix': 'run --db-password hunter2abc',
+    basic: 'sent Basic dXNlcjpodW50ZXIy',
+    'GitHub token after an underscore': 'x_ghs_abcdefghijklmnopqrst',
+    'AWS key id after an underscore': 'x_AKIAABCDEFGHIJKLMNOP',
+    'Google client secret': 'GOCSPX-abcdefghijklmnop',
+    'Google API key': 'AIzaabcdefghijklmnopqrstuvwxyz',
+    'URL credentials with no user': 'redis://:hunter2@host',
     'URL credentials': 'fetch https://user:pw@example.com/x',
     email: 'sent to jane.doe@example.org',
     JWT: 'jwt eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.abcDEF123',
@@ -47,9 +67,24 @@ describe('redact: passing fixtures and allowances', () => {
     for (const line of [
       "SyntaxError: Unexpected token '}'",
       'FAIL src/token.test.ts:12:3 > reads the token',
-      'risk_level_is_high_here',
+      'reads the token again',
+      'Basic arithmetic',
+      'http://127.0.0.1:4180/',
+      'sk_mode_abcdefgh',
+      'pk_columns_ordered',
     ])
       assert.equal(redact(line), line);
+  });
+  it('takes time in proportion to the length of one line, whatever it repeats', () => {
+    const time = (unit, length) => {
+      const line = unit.repeat(length / unit.length);
+      const start = process.cpuUsage().user;
+      redact(line);
+      return process.cpuUsage().user - start;
+    };
+    // A quadratic pattern needs minutes for a line of this length; a linear one needs milliseconds.
+    for (const unit of ['a', 'a-', 'a@', '://a', 'token', 'token   ', '--token ', 'aB1/'])
+      assert.ok(time(unit, 800_000) < 2_000_000, `${unit} is not linear`);
   });
   it('strips ANSI colour', () => assert.equal(redact('\u001b[31mFAIL\u001b[0m x'), 'FAIL x'));
   it('removes a whole PEM block, base64 body included, and leaves surrounding lines', () => {
