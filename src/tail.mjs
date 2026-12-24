@@ -16,12 +16,15 @@ const PEM = /-----BEGIN [A-Z0-9 ]+-----[\s\S]*?(?:-----END [A-Z0-9 ]+-----|$)/g;
 const LINE_PATTERNS = [
   /\b(?:ghp|gho|ghs|ghu|ghr|github_pat)_[A-Za-z0-9_]{20,}/, // GitHub tokens
   /\bBearer\s+[A-Za-z0-9._~+/=-]{8,}/i,
-  /\b(?:api[_-]?key|secret|token|password|passwd|authorization)\b\s*[:=]\s*\S+/i,
+  // A named value: `NODE_AUTH_TOKEN=x`, `accessToken: x`, `"token": "x"`, and the same inside a JSON string.
+  // The bounds keep one very long line linear.
+  /(?:(?:api|access|account|private)[_-]?key|secret|token|password|passwd|authorization)[\w-]{0,40}[\\"'\]]{0,4}\s{0,9}[:=]\s*\S/i,
   /[a-z][a-z0-9+.-]*:\/\/[^\s/:@]+:[^\s/@]+@/i, // URL with credentials
   /[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/, // email
   /\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]*/, // JWT
   /\b[0-9a-f]{32,}\b/i, // long hex
-  /\b(?:sk|pk|rk)-[A-Za-z0-9_-]{10,}/, // API keys with a prefix
+  /\b(?:sk|pk|rk)[-_][A-Za-z0-9_-]{10,}/, // API keys with a prefix, Stripe's among them
+  /\bwhsec_[A-Za-z0-9+/=]{8,}/, // Stripe webhook secret
   /\bxox[abprs]-[A-Za-z0-9-]{10,}/, // Slack
   /\b(?:AKIA|ASIA)[A-Z0-9]{12,}/, // AWS
   /\bnpm_[A-Za-z0-9]{20,}/, // npm

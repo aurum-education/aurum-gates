@@ -8,6 +8,14 @@ describe('redact: a failing fixture per pattern', () => {
     'GitHub token': 'using ghp_abcdefghijklmnopqrstuvwxyz0123456789 now',
     bearer: 'Authorization header Bearer abc.def-ghi_jkl12345',
     'key=value': 'api_key=hunter2hunter2',
+    'environment name': 'NODE_AUTH_TOKEN=hunter2hunter2',
+    'name with a suffix': 'client_secret_value: hunter2hunter2',
+    'camel case name': 'accessToken=hunter2hunter2',
+    'JSON field': '{"token": "hunter2hunter2"}',
+    'JSON field in a string': '"{\\"password\\":\\"hunter2hunter2\\"}"',
+    'Azure account key': 'AccountName=x;AccountKey=abcdEFGH1234==',
+    'Stripe key': 'charge sk_live_51Habcdefghijk',
+    'Stripe webhook secret': 'hook whsec_abcdefghijklmnop',
     'URL credentials': 'fetch https://user:pw@example.com/x',
     email: 'sent to jane.doe@example.org',
     JWT: 'jwt eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.abcDEF123',
@@ -35,6 +43,14 @@ describe('redact: passing fixtures and allowances', () => {
     assert.equal(redact(fail), fail);
   });
   it('keeps a short 7-hex sha', () => assert.equal(redact('at 53113b3'), 'at 53113b3'));
+  it('keeps a line that only mentions a token or a test file named after one', () => {
+    for (const line of [
+      "SyntaxError: Unexpected token '}'",
+      'FAIL src/token.test.ts:12:3 > reads the token',
+      'risk_level_is_high_here',
+    ])
+      assert.equal(redact(line), line);
+  });
   it('strips ANSI colour', () => assert.equal(redact('\u001b[31mFAIL\u001b[0m x'), 'FAIL x'));
   it('removes a whole PEM block, base64 body included, and leaves surrounding lines', () => {
     const log = 'before\n-----BEGIN PRIVATE KEY-----\nMIIEvQIBADANBgkq\nshort\n-----END PRIVATE KEY-----\nafter';
