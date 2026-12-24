@@ -79,6 +79,12 @@ describe('suppressions: the text scan', () => {
         'eslint-disable': 1,
         'eslint-disable-no-rule': 1,
       });
+    for (const line of ['/* eslint-disable-line */ run(x);', '/* eslint-disable */ // generated'])
+      assert.deepEqual(scanText(line), {
+        'eslint-disable': 1,
+        'eslint-disable-no-reason': 1,
+        'eslint-disable-no-rule': 1,
+      });
     assert.deepEqual(scanText('// eslint-disable-next-line @a/b, c -- the CLI prints its result'), {
       'eslint-disable': 1,
     });

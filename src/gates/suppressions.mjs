@@ -85,7 +85,7 @@ export function scanText(text) {
             .trim()
         : '';
       if (reason.length < MIN_REASON) add('eslint-disable-no-reason');
-      if (!/\w/.test(es[1].split('--')[0])) add('eslint-disable-no-rule');
+      if (!/\w/.test(es[1].split(/--|\*\//)[0])) add('eslint-disable-no-rule');
     }
     const anys = code.match(ANY);
     if (anys) add('explicit-any', anys.length);
