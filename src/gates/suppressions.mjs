@@ -36,6 +36,10 @@ export const SUPPRESSION_RULES = {
     why: 'a disable with no reason cannot be reviewed or removed later. DS-059 §4.1.',
     fix: REASON_FIX,
   },
+  'eslint-disable-no-rule': {
+    why: "a disable that names no rule switches off every rule, today's and later ones. DS-059 §4.10.",
+    fix: 'fix the finding; while one stays, name the rule it is about.',
+  },
 };
 
 const ANY = /(?::\s*|=>?\s*|\bas\s+|\bkeyof\s+|[<,|&]\s*)any\b/g;
@@ -81,6 +85,7 @@ export function scanText(text) {
             .trim()
         : '';
       if (reason.length < MIN_REASON) add('eslint-disable-no-reason');
+      if (!/\w/.test(es[1].split('--')[0])) add('eslint-disable-no-rule');
     }
     const anys = code.match(ANY);
     if (anys) add('explicit-any', anys.length);

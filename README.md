@@ -105,7 +105,8 @@ absent), `run` fails on a rise or a fall, `tighten` lowers.
   `no-unsafe-*`). The config is its own ESLint pass, every rule a warning, so it never clashes with the repo's own
   `eslint.config.js`. The repo lists `eslint`, `typescript-eslint` and `eslint-plugin-security` itself (zero dependencies here).
 - `suppressions` is a text scan of non-test source: `any`, `@ts-ignore`/`-nocheck`/`-expect-error`, `eslint-disable`, and each
-  directive without a reason (at least 10 characters: ` -- <reason>` after an `eslint-disable`, any text after a `@ts-` directive).
+  directive without a reason (at least 10 characters: ` -- <reason>` after an `eslint-disable`, any text after a `@ts-` directive)
+  and each `eslint-disable` that names no rule.
 - `comments` (DS-059 §4.10, G8): a comment says why, never excuses. Per-file counts of `TODO`/`FIXME`/`HACK`/`XXX`, excuse
   phrases (`workaround`, `for now`, `stopgap`, `quick fix`, `band-aid`, `kludge`) and suppression directives
   (`eslint-disable`, `@ts-*`, `nolint`, `noqa`, `nosemgrep`, Bicep `#disable-next-line`) that do not cite `iso#NNNN`; the
