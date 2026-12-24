@@ -113,12 +113,13 @@ export function triage(run, exclude = []) {
   if (isReporter(run.path, run.name)) return { skip: 'loop' };
   if (exclude.includes(base(run.path))) return { skip: 'exclude-list' };
   const pr = isPr(run);
-  const bot = run.actor?.login === DEPENDABOT;
+  const bot = run.pr_author === DEPENDABOT;
   if (pr && !bot) return { skip: 'pull-request' };
   // Only main is reported: a failed or green run of a feature branch says nothing about the issue of main.
   if (!pr && run.head_branch !== 'main') return { skip: 'not-main' };
   if (run.conclusion === 'success') return { green: true };
-  if (FAILED.has(run.conclusion)) return { green: false };
+  // A red run that ends after its PR closed would file an issue nothing is left to fix.
+  if (FAILED.has(run.conclusion)) return pr && run.pr_state === 'closed' ? { skip: 'pr-closed' } : { green: false };
   return { skip: `conclusion-${run.conclusion}` };
 }
 
@@ -612,11 +613,29 @@ export async function applyOps({ gh, repo, ops, issues = [], now, rerun = false,
   return lines;
 }
 
+/**
+ * The run with its PR's author (`pr_author`), state and number. The event's actor is whoever pushed last, a person after
+ * update-branch, and `pull_requests` is empty once the PR is closed, so both come from the API.
+ */
+async function withPrAuthor(gh, repo, run) {
+  if (!isPr(run) || !run.head_branch?.startsWith('dependabot/')) return run;
+  const n = run.pull_requests?.[0]?.number;
+  const pull = n
+    ? await gh(`/repos/${repo}/pulls/${n}`)
+    : (
+        await gh(
+          `/repos/${repo}/pulls?head=${repo.split('/')[0]}:${encodeURIComponent(run.head_branch)}&state=all&per_page=1`,
+        )
+      )[0];
+  if (!pull) return run;
+  return { ...run, pr_author: pull.user?.login, pr_state: pull.state, pull_requests: [{ number: pull.number }] };
+}
+
 /** Reads what the plan needs and returns `{ mode, lines }`. `gh(path, { method, body })` is the GitHub API. */
 export async function reportFailure({ gh, repo, event, config, now = new Date() }) {
-  const run = event.workflow_run;
-  if (!run) throw new Error('the event is not a workflow_run');
+  if (!event.workflow_run) throw new Error('the event is not a workflow_run');
   if (config.mode === 'off') return { lines: ['ci-red is off'] };
+  const run = await withPrAuthor(gh, repo, event.workflow_run);
   const verdict = triage(run, config.exclude);
   const since = new Date(now - REOPEN_WINDOW_MS).toISOString();
   const issues = [];
