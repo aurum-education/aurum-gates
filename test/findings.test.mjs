@@ -23,10 +23,18 @@ describe('limits', () => {
     assert.deepEqual(problemOf(many(MAX_FINDINGS + 1), ids), { line: 0, code: 'too-many' });
   });
   it('refuses a file over 1 MB, counted in bytes', () => {
-    const run = JSON.stringify(good[0]);
-    assert.equal(problemOf(run.padEnd(MAX_BYTES, ' '), ids), undefined);
-    assert.deepEqual(problemOf(run.padEnd(MAX_BYTES + 1, ' '), ids), { line: 0, code: 'too-big' });
-    assert.deepEqual(problemOf(`${run}${'é'.repeat(MAX_BYTES / 2)}`, ids), { line: 0, code: 'too-big' });
+    // n one-digit seeds take 2n - 1 bytes; a two-digit one makes an even number.
+    const sized = (bytes) => {
+      const room = bytes - Buffer.byteLength(textOf([good[0]]));
+      const seeds = Array(Math.ceil(room / 2)).fill(1);
+      if (room % 2 === 0) seeds[0] = 11;
+      return textOf([{ ...good[0], seeds }]);
+    };
+    const exact = sized(MAX_BYTES);
+    assert.equal(Buffer.byteLength(exact), MAX_BYTES);
+    assert.equal(problemOf(exact, ids), undefined);
+    assert.deepEqual(problemOf(sized(MAX_BYTES + 1), ids), { line: 0, code: 'too-big' });
+    assert.deepEqual(problemOf('é'.repeat(MAX_BYTES / 2 + 1), ids), { line: 0, code: 'too-big' });
   });
 });
 
@@ -92,7 +100,12 @@ describe('the command', () => {
     assert.doesNotMatch(wrote.text + checked.text, /Maria/);
   });
   it('says how it is used when an argument is missing, and that it cannot run without an ID list', async () => {
-    for (const args of [['findings'], ['findings', 'check'], ['findings', 'write', '--in', 'x']])
+    for (const args of [
+      ['findings'],
+      ['findings', 'check'],
+      ['findings', 'check', 'a.jsonl', 'b.jsonl'],
+      ['findings', 'write', '--in', 'x'],
+    ])
       assert.equal((await main(args, { root: dir() })).code, 2);
     assert.match((await main(['findings', 'check', 'x'], { root: dir() })).text, /finding-ids\.json/);
   });

@@ -62,9 +62,8 @@ export async function main(argv, { root = process.cwd(), gates = GATES, hunter, 
   if (command === 'findings') {
     const args = argv.slice(2);
     const opt = (n) => (args.includes(`--${n}`) ? args[args.indexOf(`--${n}`) + 1] : undefined);
-    const file =
-      name === 'check' ? args.find((a, i) => !a.startsWith('--') && !args[i - 1]?.startsWith('--')) : undefined;
-    if (name === 'check' ? !file : name !== 'write' || !opt('in') || !opt('out'))
+    const files = args.filter((a, i) => !a.startsWith('--') && !args[i - 1]?.startsWith('--'));
+    if (name === 'check' ? files.length !== 1 : name !== 'write' || !opt('in') || !opt('out'))
       return broken('findings needs `check <file>` or `write --in <facts.json> --out <file>`');
     try {
       const at = (f) => relative(root, resolve(root, f)); // an absolute path works too
@@ -77,7 +76,7 @@ export async function main(argv, { root = process.cwd(), gates = GATES, hunter, 
         const summary = `findings: ${text.split('\n').length - 2} finding(s) written`;
         return { code: 0, summary, text: summary };
       }
-      const path = resolve(root, file);
+      const path = resolve(root, files[0]);
       const bad =
         statSync(path).size > MAX_BYTES ? { line: 0, code: 'too-big' } : problemOf(readFileSync(path, 'utf8'), ids);
       const summary = bad ? `findings ✗ line ${bad.line}: ${bad.code}` : 'findings: valid';

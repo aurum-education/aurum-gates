@@ -97,6 +97,8 @@ export function problemOf(text, list) {
     } catch {
       return { line: i + 1, code: 'json' };
     }
+    // Only the line `write` would make: a duplicate key would otherwise carry a text that no check below ever sees.
+    if (JSON.stringify(value) !== line) return { line: i + 1, code: 'json' };
     const code = i === 0 ? runProblem(value, ids) : findingProblem(value, ids);
     if (code) return { line: i + 1, code };
   }

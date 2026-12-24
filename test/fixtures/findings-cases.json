@@ -1280,6 +1280,121 @@
         "line": 3,
         "code": "unit"
       }
+    },
+    {
+      "name": "a name behind a duplicate key in a finding",
+      "lines": [
+        {
+          "v": 1,
+          "lane": "layout",
+          "producer": "web-layout",
+          "revisions": {
+            "aurum-web": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          "outcome": "complete",
+          "walked": ["teacher-home", "teacher-bank"],
+          "seeds": []
+        },
+        "{\"unit\":\"Maria Gonzalez\",\"unit\":\"teacher-home\",\"rule\":\"overflow-x\",\"action\":\"none\",\"band\":\"wide\",\"sev\":\"sev2\",\"replay\":{\"kind\":\"screen\",\"id\":\"teacher-home 1366\"},\"count\":1,\"file\":true}"
+      ],
+      "problem": {
+        "line": 2,
+        "code": "json"
+      }
+    },
+    {
+      "name": "a name behind a duplicate key in the run",
+      "lines": [
+        "{\"lane\":\"Maria Gonzalez\",\"v\":1,\"lane\":\"layout\",\"producer\":\"web-layout\",\"revisions\":{\"aurum-web\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"},\"outcome\":\"complete\",\"walked\":[\"teacher-home\",\"teacher-bank\"],\"seeds\":[]}"
+      ],
+      "problem": {
+        "line": 1,
+        "code": "json"
+      }
+    },
+    {
+      "name": "a name behind a duplicate key in replay",
+      "lines": [
+        {
+          "v": 1,
+          "lane": "layout",
+          "producer": "web-layout",
+          "revisions": {
+            "aurum-web": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          "outcome": "complete",
+          "walked": ["teacher-home", "teacher-bank"],
+          "seeds": []
+        },
+        "{\"unit\":\"teacher-home\",\"rule\":\"overflow-x\",\"action\":\"none\",\"band\":\"wide\",\"sev\":\"sev2\",\"replay\":{\"id\":\"Maria Gonzalez\",\"kind\":\"screen\",\"id\":\"teacher-home 1366\"},\"count\":1,\"file\":true}"
+      ],
+      "problem": {
+        "line": 2,
+        "code": "json"
+      }
+    },
+    {
+      "name": "a count written as 1.0",
+      "lines": [
+        {
+          "v": 1,
+          "lane": "layout",
+          "producer": "web-layout",
+          "revisions": {
+            "aurum-web": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          "outcome": "complete",
+          "walked": ["teacher-home", "teacher-bank"],
+          "seeds": []
+        },
+        "{\"unit\":\"teacher-home\",\"rule\":\"overflow-x\",\"action\":\"none\",\"band\":\"wide\",\"sev\":\"sev2\",\"replay\":{\"kind\":\"screen\",\"id\":\"teacher-home 1366\"},\"count\":1.0,\"file\":true}"
+      ],
+      "problem": {
+        "line": 2,
+        "code": "json"
+      }
+    },
+    {
+      "name": "a count written as 1e0",
+      "lines": [
+        {
+          "v": 1,
+          "lane": "layout",
+          "producer": "web-layout",
+          "revisions": {
+            "aurum-web": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          "outcome": "complete",
+          "walked": ["teacher-home", "teacher-bank"],
+          "seeds": []
+        },
+        "{\"unit\":\"teacher-home\",\"rule\":\"overflow-x\",\"action\":\"none\",\"band\":\"wide\",\"sev\":\"sev2\",\"replay\":{\"kind\":\"screen\",\"id\":\"teacher-home 1366\"},\"count\":1e0,\"file\":true}"
+      ],
+      "problem": {
+        "line": 2,
+        "code": "json"
+      }
+    },
+    {
+      "name": "a space after a comma",
+      "lines": [
+        {
+          "v": 1,
+          "lane": "layout",
+          "producer": "web-layout",
+          "revisions": {
+            "aurum-web": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          "outcome": "complete",
+          "walked": ["teacher-home", "teacher-bank"],
+          "seeds": []
+        },
+        "{\"unit\": \"teacher-home\", \"rule\": \"overflow-x\", \"action\": \"none\", \"band\": \"wide\", \"sev\": \"sev2\", \"replay\": {\"kind\": \"screen\", \"id\": \"teacher-home 1366\"}, \"count\": 1, \"file\": true}"
+      ],
+      "problem": {
+        "line": 2,
+        "code": "json"
+      }
     }
   ]
 }

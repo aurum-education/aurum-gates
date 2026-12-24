@@ -197,6 +197,7 @@ value. The job uploads the file as the artifact `factory-findings-<producer>`, o
   cell, one space and a number (the seed, or the width for `screen`): `teacher-home 1366`. A finding with no replay has
   `{ "kind": "none" }`. One defect at three widths is three lines; the collector joins them.
 - **Lanes and producers** are `PRODUCERS` in `src/findings.mjs`; a new one is added there and in `lanes.json` of isomorph-workspace.
+- **Lines** are exactly what `JSON.stringify` makes; `check` refuses a duplicate key, extra space or `1.0`, which could hide a text.
 - **Cases:** `test/fixtures/findings-cases.json` is shared. isomorph-workspace copies it byte for byte and runs its own
   validator over it, so a change here needs the same change there.
 
