@@ -13,18 +13,31 @@ export const TAIL_NEVER_YAML = /^\s*(id-token|environment)\s*:/m;
 
 const ANSI = /\u001b\[[0-9;?]*[ -/]*[@-~]/g;
 const PEM = /-----BEGIN [A-Z0-9 ]+-----[\s\S]*?(?:-----END [A-Z0-9 ]+-----|$)/g;
+// Names whose value is a secret, with any prefix (`DB_`), suffix (`_value`) or case.
+const NAMES = [
+  '(?:api|access|account|private|signing|encryption|master|shared)[_-]?key',
+  'kek|secret|token|password|passwd|passphrase|pwd|credentials?|authorization|cookie',
+  'connection[_-]?string|totp[_-]?seed',
+].join('|');
+// The bounds on name characters keep a very long line linear.
+const NAMED = new RegExp(`(?:${NAMES})[\\w-]{0,40}[\\\\"'\\]]{0,4}\\s*[:=]\\s*\\S`, 'i');
 const LINE_PATTERNS = [
-  /\b(?:ghp|gho|ghs|ghu|ghr|github_pat)_[A-Za-z0-9_]{20,}/, // GitHub tokens
+  /(?:ghp|gho|ghs|ghu|ghr|github_pat)_[A-Za-z0-9_]{20,}/, // GitHub tokens
   /\bBearer\s+[A-Za-z0-9._~+/=-]{8,}/i,
-  /\b(?:api[_-]?key|secret|token|password|passwd|authorization)\b\s*[:=]\s*\S+/i,
-  /[a-z][a-z0-9+.-]*:\/\/[^\s/:@]+:[^\s/@]+@/i, // URL with credentials
-  /[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/, // email
-  /\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]*/, // JWT
+  /\b(?:[Bb]asic|BASIC)\s+(?=[A-Za-z0-9+/]*(?:[a-z][A-Z]|[0-9=]))[A-Za-z0-9+/]{8,}/, // base64, not a word
+  // A named value: `NODE_AUTH_TOKEN=x`, `accessToken: x`, `"token": "x"`, and the same inside a JSON string.
+  NAMED,
+  new RegExp(`--[\\w-]{0,40}(?:${NAMES})[\\w-]{0,40}\\s+\\S`, 'i'), // `--token x` in an echoed command line
+  /:\/\/[^\s/:@]*:[^\s/@]+@/, // URL with credentials, the user may be empty
+  /[A-Za-z0-9._%+-]@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/, // email
+  /eyJ[A-Za-z0-9_-]{8,}/, // JWT, by its first part
   /\b[0-9a-f]{32,}\b/i, // long hex
   /\b(?:sk|pk|rk)-[A-Za-z0-9_-]{10,}/, // API keys with a prefix
-  /\bxox[abprs]-[A-Za-z0-9-]{10,}/, // Slack
-  /\b(?:AKIA|ASIA)[A-Z0-9]{12,}/, // AWS
-  /\bnpm_[A-Za-z0-9]{20,}/, // npm
+  /(?:sk|pk|rk)_(?:live|test)_[A-Za-z0-9]{8,}|whsec_[A-Za-z0-9+/=]{8,}/, // Stripe
+  /GOCSPX-[A-Za-z0-9_-]{10,}|AIza[A-Za-z0-9_-]{20,}/, // Google client secret and API key
+  /xox[abprs]-[A-Za-z0-9-]{10,}/, // Slack
+  /(?:AKIA|ASIA)[A-Z0-9]{12,}/, // AWS
+  /npm_[A-Za-z0-9]{20,}/, // npm
   /\b(?:sig|signature|sv|se)=[A-Za-z0-9%+/=_-]{8,}/i, // signed URL query
 ];
 const FIELD_LINE =

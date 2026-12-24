@@ -8,6 +8,35 @@ describe('redact: a failing fixture per pattern', () => {
     'GitHub token': 'using ghp_abcdefghijklmnopqrstuvwxyz0123456789 now',
     bearer: 'Authorization header Bearer abc.def-ghi_jkl12345',
     'key=value': 'api_key=hunter2hunter2',
+    'environment name': 'NODE_AUTH_TOKEN=hunter2hunter2',
+    'name with a suffix': 'client_secret_value: hunter2hunter2',
+    'camel case name': 'accessToken=hunter2hunter2',
+    'JSON field': '{"token": "hunter2hunter2"}',
+    'JSON field in a string': '"{\\"password\\":\\"hunter2hunter2\\"}"',
+    'Azure account key': 'AccountName=x;AccountKey=abcdEFGH1234==',
+    'Stripe key': 'charge sk_live_51Habcdefghijk',
+    'Stripe webhook secret': 'hook whsec_abcdefghijklmnop',
+    'aligned output': `password${' '.repeat(400)}: x`,
+    'key encryption key': 'STAMP_KEK=x',
+    'signing key': 'signing_key=x',
+    'encryption key': 'encryptionKey: x',
+    'master key': 'MASTER_KEY=x',
+    'shared key': 'SharedKey=x',
+    'pwd name': 'DB_PWD=x',
+    passphrase: 'passphrase: x',
+    credential: 'credential: x',
+    'connection string': 'connectionString=x',
+    cookie: 'cookie: session=x',
+    'TOTP seed': 'totp_seed=x',
+    'flag with a value': 'run --token hunter2abc',
+    'flag with a prefix': 'run --db-password hunter2abc',
+    basic: 'sent Basic dXNlcjpodW50ZXIy',
+    'basic in capitals': 'sent BASIC dXNlcjpodW50ZXIy',
+    'GitHub token after an underscore': 'x_ghs_abcdefghijklmnopqrst',
+    'AWS key id after an underscore': 'x_AKIAABCDEFGHIJKLMNOP',
+    'Google client secret': 'GOCSPX-abcdefghijklmnop',
+    'Google API key': 'AIzaabcdefghijklmnopqrstuvwxyz',
+    'URL credentials with no user': 'redis://:hunter2@host',
     'URL credentials': 'fetch https://user:pw@example.com/x',
     email: 'sent to jane.doe@example.org',
     JWT: 'jwt eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.abcDEF123',
@@ -35,6 +64,29 @@ describe('redact: passing fixtures and allowances', () => {
     assert.equal(redact(fail), fail);
   });
   it('keeps a short 7-hex sha', () => assert.equal(redact('at 53113b3'), 'at 53113b3'));
+  it('keeps a line that only mentions a token or a test file named after one', () => {
+    for (const line of [
+      "SyntaxError: Unexpected token '}'",
+      'FAIL src/token.test.ts:12:3 > reads the token',
+      'reads the token again',
+      'Basic arithmetic',
+      'http://127.0.0.1:4180/',
+      'sk_mode_abcdefgh',
+      'pk_columns_ordered',
+    ])
+      assert.equal(redact(line), line);
+  });
+  it('takes time in proportion to the length of one line, whatever it repeats', () => {
+    const time = (unit, length) => {
+      const line = unit.repeat(length / unit.length);
+      const start = process.cpuUsage().user;
+      redact(line);
+      return process.cpuUsage().user - start;
+    };
+    // A quadratic pattern needs minutes for a line of this length; a linear one needs milliseconds.
+    for (const unit of ['a', 'a-', 'eyJ', '-eyJ', 'a@', '://a', 'token', 'token   ', '--token ', 'aB1/'])
+      assert.ok(time(unit, 800_000) < 2_000_000, `${unit} is not linear`);
+  });
   it('strips ANSI colour', () => assert.equal(redact('\u001b[31mFAIL\u001b[0m x'), 'FAIL x'));
   it('removes a whole PEM block, base64 body included, and leaves surrounding lines', () => {
     const log = 'before\n-----BEGIN PRIVATE KEY-----\nMIIEvQIBADANBgkq\nshort\n-----END PRIVATE KEY-----\nafter';
