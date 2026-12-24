@@ -40,6 +40,7 @@ jobs:
       checks: read # the annotation count of each failed job (check-runs API)
       issues: write # mode `file` files, edits and closes issues; report mode only reads them
       contents: read # quality/gates.json of the repo
+      pull-requests: read # the state of the PR behind each open dependabot issue
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -68,6 +69,7 @@ jobs:
     runs-on: ubuntu-slim
     timeout-minutes: 10
     permissions:
+      actions: read # the run behind the issue, its jobs and the reruns of the day
       issues: write
       contents: read
     steps:
