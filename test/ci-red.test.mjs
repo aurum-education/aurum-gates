@@ -59,7 +59,8 @@ describe('triage: which runs are reported', () => {
   });
   it('excludes a PR run, but not a dependabot PR run', () => {
     assert.equal(triage(run({ event: 'pull_request' })).skip, 'pull-request');
-    assert.deepEqual(triage(run({ event: 'pull_request', actor: { login: 'dependabot[bot]' } })), { green: false });
+    assert.deepEqual(triage(run({ event: 'pull_request', pr_author: DEPENDABOT })), { green: false });
+    assert.equal(triage(run({ event: 'pull_request', actor: { login: DEPENDABOT } })).skip, 'pull-request');
   });
   it('excludes the reporter itself (loop) and a workflow on the exclude list (double filing)', () => {
     assert.equal(triage(run({ name: 'CI · Report failure caller' })).skip, 'loop');
@@ -244,7 +245,7 @@ describe('plan: close, reopen, flaky', () => {
   it('closes a dependabot issue when its PR is closed or merged', () => {
     const dep = issue('web-pr-unit-pr12');
     const r = ops({
-      run: run({ event: 'pull_request', actor: { login: 'dependabot[bot]' }, pull_requests: [{ number: 13 }] }),
+      run: run({ event: 'pull_request', pr_author: DEPENDABOT, pull_requests: [{ number: 13 }] }),
       issues: [dep],
       prStates: { 12: 'closed' },
     });
@@ -604,7 +605,7 @@ describe('readConfig and reportFailure', () => {
   });
   it('a dependabot pull_request_target run keeps its PR number', () => {
     const r = ops({
-      run: run({ event: 'pull_request_target', actor: { login: 'dependabot[bot]' }, pull_requests: [{ number: 12 }] }),
+      run: run({ event: 'pull_request_target', pr_author: DEPENDABOT, pull_requests: [{ number: 12 }] }),
       exclude: undefined,
     });
     assert.equal(r[0].fp, 'web-pr-unit-pr12');
@@ -699,7 +700,7 @@ describe('report-failure workflow permissions', () => {
   const SCOPES = [
     [/^\/issues(\/|\?|$)/, 'issues'],
     [/^\/actions\//, 'actions'],
-    [/^\/pulls\//, 'pull-requests'],
+    [/^\/pulls[/?]/, 'pull-requests'],
     [/^\/check-runs\//, 'checks'],
     [/^\/collaborators\//, null],
     [/^$/, null],
@@ -769,16 +770,18 @@ describe('the hosted job starts only for a run `triage` can report', () => {
     const start = text.indexOf('  report:\n');
     return text.slice(start, text.indexOf('    runs-on:', start));
   };
-  it('names main, both pull request events and the dependabot login', () => {
+  it('names main, both pull request events and a dependabot branch of this repo, not the actor', () => {
     const cond = jobIf();
     assert.ok(cond.includes("github.event.workflow_run.head_branch == 'main'"));
     assert.ok(cond.includes('["pull_request","pull_request_target"]'));
-    assert.ok(cond.includes(`github.event.workflow_run.actor.login == '${DEPENDABOT}'`));
+    assert.ok(cond.includes("startsWith(github.event.workflow_run.head_branch, 'dependabot/')"));
+    assert.ok(cond.includes('github.event.workflow_run.head_repository.full_name == github.repository'));
+    assert.ok(!cond.includes('workflow_run.actor'));
   });
   it('agrees with triage on who is skipped', () => {
     assert.equal(triage(run({ event: 'pull_request', actor: { login: 'a-person' } })).skip, 'pull-request');
     assert.equal(triage(run({ event: 'push', head_branch: 'feature' })).skip, 'not-main');
-    assert.equal(triage(run({ event: 'pull_request', actor: { login: DEPENDABOT } })).skip, undefined);
+    assert.equal(triage(run({ event: 'pull_request', pr_author: DEPENDABOT })).skip, undefined);
     assert.equal(triage(run({ event: 'push', head_branch: 'main' })).skip, undefined);
   });
 });
@@ -814,6 +817,7 @@ describe('file mode: file, dedupe, close on green', () => {
       if (one && method === 'DELETE')
         issues[one[1] - 1].labels = issues[one[1] - 1].labels.filter((l) => l.name !== one[3]);
       if (p.includes('/jobs')) return { jobs };
+      if (p.endsWith('/pulls/9')) return { number: 9, state: 'open', user: { login: DEPENDABOT } };
       if (p.includes('/workflows/')) return { workflow_runs: [] };
       if (p.includes('/actions/runs')) return { workflow_runs: [] };
       return {};
@@ -998,7 +1002,8 @@ describe('file mode: file, dedupe, close on green', () => {
   });
   it('a closed or merged dependabot PR closes its issue as not planned', async () => {
     const g = github();
-    await report(g, { event: 'pull_request', actor: { login: 'dependabot[bot]' }, pull_requests: [{ number: 9 }] });
+    const bot = { event: 'pull_request', head_branch: 'dependabot/npm/x', pull_requests: [{ number: 9 }] };
+    await report(g, bot);
     assert.equal(g.issues[0].body.split('\n')[0], '<!-- ci-red: web-pr-unit-pr9 -->');
     const origGet = g.gh;
     const r = await reportFailure({
@@ -1010,6 +1015,24 @@ describe('file mode: file, dedupe, close on green', () => {
     });
     assert.deepEqual(r.lines, ['closed #1 (pr9-closed)']);
     assert.equal(g.issues[0].state_reason, 'not_planned');
+  });
+  // update-branch by a person makes that person the actor of every later run of the bot's PR.
+  it('reports a run of a dependabot PR by its author, whoever the actor is, with or without pull_requests', async () => {
+    for (const pull_requests of [[{ number: 9 }], []]) {
+      const g = github();
+      const pull = { number: 9, state: 'open', user: { login: DEPENDABOT } };
+      const gh = (p, o) => (p.includes('/pulls?head=o:dependabot%2Fnpm%2Fx&') ? [pull] : g.gh(p, o));
+      await report({ ...g, gh }, { event: 'pull_request', head_branch: 'dependabot/npm/x', pull_requests });
+      assert.equal(g.issues[0].body.split('\n')[0], '<!-- ci-red: web-pr-unit-pr9 -->');
+    }
+  });
+  it('skips a dependabot-named branch whose PR a person opened', async () => {
+    const g = github();
+    const gh = (p, o) => (p.endsWith('/pulls/9') ? { number: 9, user: { login: 'a-person' } } : g.gh(p, o));
+    const bot = { event: 'pull_request', head_branch: 'dependabot/npm/x', actor: { login: DEPENDABOT } };
+    const r = await report({ ...g, gh }, { ...bot, pull_requests: [{ number: 9 }] });
+    assert.deepEqual(r.lines, ['skip: pull-request']);
+    assert.equal(g.issues.length, 0);
   });
   it('over five fingerprints in an hour files one mass failure, not one issue each', async () => {
     const g = github();

@@ -25,12 +25,14 @@ jobs:
   report:
     # The reporter's own runs never come back through here (loop exclusion); the CLI repeats the check by name. Only a run of
     # main or of a dependabot PR is ever reported (`triage` in src/ci-red.mjs), so every other run is skipped here: a
-    # skipped job is not billed, and a started one costs a whole hosted minute however short it is.
+    # skipped job is not billed, and a started one costs a whole hosted minute however short it is. The event carries no PR
+    # author and its actor is whoever pushed last, so this filters on the branch and the CLI then checks the author.
     if: >-
       ${{ github.event_name == 'workflow_run'
       && !startsWith(github.event.workflow_run.name, 'CI · Report failure')
       && ((contains(fromJSON('["pull_request","pull_request_target"]'), github.event.workflow_run.event)
-      && github.event.workflow_run.actor.login == 'dependabot[bot]')
+      && startsWith(github.event.workflow_run.head_branch, 'dependabot/')
+      && github.event.workflow_run.head_repository.full_name == github.repository)
       || (!contains(fromJSON('["pull_request","pull_request_target"]'), github.event.workflow_run.event)
       && github.event.workflow_run.head_branch == 'main')) }}
     runs-on: ubuntu-slim # ADR-0108: no Docker, 1 vCPU, short
@@ -40,7 +42,7 @@ jobs:
       checks: read # the annotation count of each failed job (check-runs API)
       issues: write # mode `file` files, edits and closes issues; report mode only reads them
       contents: read # quality/gates.json of the repo
-      pull-requests: read # the state of the PR behind each open dependabot issue
+      pull-requests: read # the author of a dependabot run's PR, and the state behind each open dependabot issue
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
