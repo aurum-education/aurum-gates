@@ -1026,6 +1026,14 @@ describe('file mode: file, dedupe, close on green', () => {
       assert.equal(g.issues[0].body.split('\n')[0], '<!-- ci-red: web-pr-unit-pr9 -->');
     }
   });
+  it('files nothing for a red run of a closed dependabot PR', async () => {
+    const g = github();
+    const pull = { number: 9, state: 'closed', user: { login: DEPENDABOT } };
+    const gh = (p, o) => (p.includes('/pulls?head=') ? [pull] : g.gh(p, o));
+    const r = await report({ ...g, gh }, { event: 'pull_request', head_branch: 'dependabot/npm/x', pull_requests: [] });
+    assert.deepEqual(r.lines, ['skip: pr-closed']);
+    assert.equal(g.issues.length, 0);
+  });
   it('skips a dependabot-named branch whose PR a person opened', async () => {
     const g = github();
     const gh = (p, o) => (p.endsWith('/pulls/9') ? { number: 9, user: { login: 'a-person' } } : g.gh(p, o));
