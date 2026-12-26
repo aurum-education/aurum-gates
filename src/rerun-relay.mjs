@@ -1,6 +1,6 @@
 // DS-133 §4.4a: a fix thread or a person asks for a rerun of a red run by adding the label `rerun-requested` to its
 // `ci-red` issue. Every refusal is a fixed phrase; the run, its workflow and its branch come from the API, never from the issue.
-import { FAILED, NO_RERUN, base, fingerprint, rerunBounded } from './ci-red.mjs';
+import { FAILED, NO_RERUN, base, fingerprintOf, rerunBounded } from './ci-red.mjs';
 import { head } from './tail.mjs';
 
 export const RELAY_LABEL = 'rerun-requested';
@@ -43,7 +43,7 @@ export async function relay({ gh, ghRerun, repo, event, now = new Date(), sleep,
     if (run.run_attempt > 1) refuse('this run was already rerun');
     const jobs = (await gh(`/repos/${repo}/actions/runs/${run.id}/jobs?per_page=100&filter=latest`)).jobs ?? [];
     const failed = jobs.filter((j) => FAILED.has(j.conclusion));
-    if (!failed.some((j) => fingerprint({ repo, workflow: base(run.path), job: j.name }) === fp))
+    if (!failed.some((j) => fingerprintOf({ repo, run, job: j.name }) === fp))
       refuse('the run does not belong to this issue');
     const r = await rerunBounded({
       gh,

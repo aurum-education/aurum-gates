@@ -1,7 +1,8 @@
 // `aurum-gates report-failure` (PLAN-self-healing-ci, steps A and B2): turns one finished workflow run into the issue
 // actions the plan describes. In mode `report` it only returns them, so the caller logs "would file …" and nothing is
 // written; in mode `file` it applies them (`applyOps`). Reads run metadata only: never a commit message, PR title, branch name or log text
-// (workspace non-negotiable 2). Counts, IDs, job and step names and run links.
+// (workspace non-negotiable 2). Counts, IDs, job and step names and run links. The one title read is GitHub's own of a
+// Dependabot update run (ecosystem, directory, package names).
 import { createHash } from 'node:crypto';
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -50,6 +51,30 @@ export function fingerprint({ repo, workflow, job, pr }) {
   const full = [repo.split('/').pop(), workflow, jobKey(job)].map(slug).join('-') + (pr ? `-pr${pr}` : '');
   if (full.length <= 64) return full;
   return `${full.slice(0, 53)}-${createHash('sha256').update(full).digest('hex').slice(0, 10)}`;
+}
+
+// Every ecosystem of Dependabot's update runs has the same workflow and job name; only the run's title tells them apart.
+// "in /. for X" is a security update; "in / for X" refreshes an open PR.
+const UPDATE_TITLE = /^(\S+) in (.+?)(?: for (.+))? - Update #\d+$/;
+function dependabotUnit(run) {
+  if (run.path !== 'dynamic/dependabot/dependabot-updates') return undefined;
+  const [, eco, dirs, deps] = UPDATE_TITLE.exec(run.display_title ?? '') ?? [];
+  if (!eco) return undefined;
+  const dir = dirs.split(', ')[0].replace(/^\/\.$/, '/');
+  const security = Boolean(deps) && dirs.split(', ')[0] === '/.';
+  return {
+    name: `${eco} in ${dir}${security ? ', security' : ''}`,
+    key: `${eco} ${dir}${security ? ' security' : ''}`,
+    deps,
+  };
+}
+
+/** The fingerprint of one job of one run. */
+export function fingerprintOf({ repo, run, job, pr }) {
+  const unit = dependabotUnit(run);
+  if (!unit) return fingerprint({ repo, workflow: base(run.path), job, pr });
+  const deps = unit.deps ? ` for ${createHash('sha256').update(unit.deps).digest('hex').slice(0, 8)}` : '';
+  return fingerprint({ repo, workflow: 'dependabot', job: `${unit.key}${deps}` });
 }
 
 /**
@@ -214,7 +239,8 @@ export function plan({
         (i.body ?? '').includes(marker(fp)) &&
         now - new Date(i.closed_at) <= REOPEN_WINDOW_MS,
     );
-  const fpOf = (job) => fingerprint({ repo, workflow: base(run.path), job, pr });
+  const unit = dependabotUnit(run);
+  const fpOf = (job) => fingerprintOf({ repo, run, job, pr });
 
   // A dependabot issue closes when its PR is closed or merged, whatever this run was.
   for (const [n, state] of Object.entries(prStates)) {
@@ -249,6 +275,12 @@ export function plan({
           : { op: 'close', issue: found.number, why: 'green' },
       );
     }
+    // A full update run covers the dependencies of the PR refreshes, which may never run again. It attempts no security update.
+    if (unit && !unit.deps)
+      for (const fp of done)
+        for (const i of issues)
+          if (i.state === 'open' && (i.body ?? '').startsWith(`<!-- ci-red: ${fp}-for-`))
+            ops.push({ op: 'close', issue: i.number, why: 'green' });
     return ops.length ? ops : [{ op: 'skip', why: 'green-no-issue' }];
   }
 
@@ -270,7 +302,7 @@ export function plan({
       signature,
       workflow: base(run.path),
       label,
-      job: jobKey(job.name),
+      job: unit?.name ?? jobKey(job.name),
       steps,
       annotations: job.annotations ?? 0,
       run: run.html_url,
@@ -664,10 +696,18 @@ export async function reportFailure({ gh, repo, event, config, now = new Date() 
     if (verdict.green && run.run_attempt > 1)
       prior = await list(`/repos/${repo}/actions/runs/${run.id}/attempts/${run.run_attempt - 1}/jobs?per_page=100`);
     if (!verdict.green && run.head_branch === 'main') {
+      // The previous run of the same Dependabot unit sits among the runs of the other ecosystems.
+      const unitOf = (r) => dependabotUnit(r) && fingerprintOf({ repo, run: r });
+      const unit = unitOf(run);
+      const size = unit ? 100 : 2;
       const runs =
-        (await gh(`/repos/${repo}/actions/workflows/${run.workflow_id}/runs?branch=main&status=completed&per_page=2`))
-          .workflow_runs ?? [];
-      history = { prev: runs.find((r) => r.id !== run.id)?.conclusion };
+        (
+          await gh(
+            `/repos/${repo}/actions/workflows/${run.workflow_id}/runs?branch=main&status=completed&per_page=${size}`,
+          )
+        ).workflow_runs ?? [];
+      const prev = runs.find((r) => r.id !== run.id && (!unit || unitOf({ path: run.path, ...r }) === unit));
+      history = { prev: prev?.conclusion };
     }
     if (!verdict.green && run.event === 'push')
       shaRuns = (
