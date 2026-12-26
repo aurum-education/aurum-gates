@@ -1,50 +1,26 @@
 # aurum-gates
 
-This repo holds `@jmal1/aurum-gates`, the shared quality-gate mechanics of Isomorph (public name Aurum): gate modes, shrink-only baselines, the one failure message and the baseline guard (DS-059 §4.1). It is **public** and holds gate code only: no tenant content, no secrets. Consumers pin a tagged release by tarball (`https://codeload.github.com/aurum-education/aurum-gates/tar.gz/refs/tags/vX.Y.Z`), so no token is needed to install it. Every gate (G1 to G4, G6, G7) lands here in its own step.
+`@jmal1/aurum-gates`, the shared quality-gate mechanics of Isomorph (public name Aurum): gate modes, shrink-only baselines, the failure message and the baseline guard. This repo is **public** and holds gate code only: no tenant content, no secrets. Owning specs: DS-059 (§4.1), DS-060 §4.8, DS-013.
 
-Product context, requirements, and design live in the Isomorph vault (`../../vault/` when checked out in the
-workspace). This repo links to them by ID (REQ-…, DS-…, ADR-…, step X.Y) and never copies them.
-
-## Owning specs
-
-| Spec   | Covers                                                                                                     |
-| ------ | ---------------------------------------------------------------------------------------------------------- |
-| DS-059 | Engineering standards gates: §4.1 modes, baselines, message format, baseline guard, install by tag tarball |
-| DS-060 | UX quality gates, which use the same mechanics (§4.8)                                                      |
-| DS-013 | Quality and test strategy                                                                                  |
+Specs, requirements and decisions live in the vault of `isomorph-workspace` (`../isomorph-workspace/vault/` side by side, `../../vault/` inside the workspace). Link by ID, never copy.
 
 ## Commands
 
-| Task               | Command                                                                                       |
-| ------------------ | --------------------------------------------------------------------------------------------- |
-| Install            | `pnpm install` (no token needed)                                                              |
-| Test               | `pnpm test` (`node --test`; JUnit report in `reports/`)                                       |
-| Format             | `pnpm format:check`                                                                           |
-| Policy checks      | `pnpm check:no-skips` (after `pnpm test`) · `pnpm check:honest-tests` · `pnpm check:comments` |
-| IaC what-if / plan | n/a — no infrastructure in this repo                                                          |
-
-## Workspace rules apply
-
-The non-negotiables in the workspace `CLAUDE.md` (tenant isolation, operator-blind telemetry, no lost student work,
-IaC-first, docs-as-part-of-done, ponytail, accessibility, don't invent requirements) apply to every change here.
+Before a push, run the list in the `run-gates-local-checks` skill. No token is needed.
 
 ## Engineering standards (DS-059)
 
-Every change here passes the gates in the workspace spec **DS-059 Engineering Standards Gates**
-(`../../vault/40-Design/DS-059 Engineering Standards Gates.md`). A gate's baseline file only shrinks; never edit one
-upward to get green (`baseline-raise: <gate> — <reason>` in the PR body, read by the reviewer). Every PR body carries
-`type:`, `step:` and, before merge, the independent review's marker comment (`independent-review: pass <sha>`).
+The workspace `CLAUDE.md` applies to every change here: the non-negotiables and the working rules. The DS-059 gates fail the build; do not work around them.
+
+- Baselines (`quality/baselines/*.json`) only shrink. Fix the finding, or add `baseline-raise: <gate> — <reason>` to the PR body for the reviewer to read.
+- Comments say why, never excuse: no TODO, workaround, suppression or commented-out code without `iso#NNNN`.
+- Search our shared packages before writing a helper, polling loop, fetch wrapper, timer or dialog; a second copy is a lint error.
+- PR body: `type:`, `step:`, and for a bug fix `regression-test: <path>::<name>` (it must fail without the fix). Before merge, the independent review's marker comment: `independent-review: pass <sha>`, plus `design-review: pass <sha>` if a person sees the change.
 
 ## Repo-specific rules
 
-- One step per PR into `main`. PR description links the step file and lists AC evidence.
-- Comments say why, never excuse: no TODO, workaround, suppression or commented-out code without `iso#NNNN` (DS-059 §4.10).
-- **Zero runtime dependencies**, plain ESM JavaScript (Node ≥ 22.12), no build step: the tag's files are what consumers run.
-- **A tag is never moved or deleted.** A release is the `version` in `package.json` on `main`: `release.yml` tags `vX.Y.Z` when none exists. Consumers pin the tarball of that tag.
-- A gate that needs a tool (jscpd, DS-059 §4.5) lists it as a dev dependency of the consuming repo, not here.
+- One step per PR into `main`; the PR links the step file and lists AC evidence.
+- **Zero runtime dependencies**, plain ESM JavaScript (Node ≥ 22.12), no build step: the tag's files are what consumers run. A gate that needs a tool lists it as a dev dependency of the consuming repo.
+- **A tag is never moved or deleted.** A release is the `version` in `package.json` on `main`: `release.yml` tags `vX.Y.Z`, and consumers pin that tag's tarball (`release-gates-and-roll-consumers` skill).
 - Every rule has a failing fixture, a passing fixture and one per allowance (DS-059 §4.1).
-- Output is IDs, rule names, counts, file paths and timings. Never page text or test content (workspace non-negotiable 2).
-
-## Layout
-
-The path-by-path map is in `README.md` § Where things live.
+- Output is IDs, rule names, counts, file paths and timings. Never page text or test content.
