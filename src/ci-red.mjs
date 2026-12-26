@@ -54,13 +54,19 @@ export function fingerprint({ repo, workflow, job, pr }) {
 }
 
 // Every ecosystem of Dependabot's update runs has the same workflow and job name; only the run's title tells them apart.
+// "in /. for X" is a security update; "in / for X" refreshes an open PR.
 const UPDATE_TITLE = /^(\S+) in (.+?)(?: for (.+))? - Update #\d+$/;
 function dependabotUnit(run) {
   if (run.path !== 'dynamic/dependabot/dependabot-updates') return undefined;
   const [, eco, dirs, deps] = UPDATE_TITLE.exec(run.display_title ?? '') ?? [];
   if (!eco) return undefined;
   const dir = dirs.split(', ')[0].replace(/^\/\.$/, '/');
-  return { name: `${eco} in ${dir}`, key: `${eco} ${dir}`, deps };
+  const security = Boolean(deps) && dirs.split(', ')[0] === '/.';
+  return {
+    name: `${eco} in ${dir}${security ? ', security' : ''}`,
+    key: `${eco} ${dir}${security ? ' security' : ''}`,
+    deps,
+  };
 }
 
 /** The fingerprint of one job of one run. */
@@ -269,7 +275,7 @@ export function plan({
           : { op: 'close', issue: found.number, why: 'green' },
       );
     }
-    // A full update run covers the dependencies of the runs for named ones, which may never run again by themselves.
+    // A full update run covers the dependencies of the PR refreshes, which may never run again. It attempts no security update.
     if (unit && !unit.deps)
       for (const fp of done)
         for (const i of issues)

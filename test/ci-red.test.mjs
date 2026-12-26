@@ -1114,6 +1114,14 @@ describe('Dependabot update runs: one workflow and job name for every ecosystem'
     const eslint = 'npm_and_yarn in / for eslint - Update #6';
     assert.deepEqual(green(NPM, fpOf(eslint), fpOf('docker in /. - Update #8'), fpOf(NPM)).sort(), [1, 3]);
   });
+  it('a security update closes only on its own green run: no full run or PR refresh attempts it', () => {
+    const security = 'npm_and_yarn in /. for vite - Update #1797153827';
+    const [filed] = ops({ run: dep(security), jobs: [job('Dependabot')] });
+    assert.equal(filed.job, 'npm_and_yarn in /, security');
+    assert.deepEqual(green('npm_and_yarn in /. - Update #9', filed.fp), []);
+    assert.deepEqual(green('npm_and_yarn in / for vite - Update #9', filed.fp), []);
+    assert.deepEqual(green('npm_and_yarn in /. for vite - Update #9', filed.fp), [1]);
+  });
   it('counts "two red in a row" per ecosystem', async () => {
     const prior = [
       { id: 99, conclusion: 'failure', display_title: 'docker in /. - Update #8' },
