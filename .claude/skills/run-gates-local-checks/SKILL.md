@@ -19,7 +19,7 @@ Before every push in aurum-gates. CI (`.github/workflows/pr.yml:33-38`) runs the
 
 1. `pnpm install --frozen-lockfile`
 2. `pnpm format:check` (fix with `pnpm exec prettier --write <file>`, then re-check)
-3. `pnpm check:honest-tests` (expect `0 finding(s), 0 failing`)
+3. `pnpm check:honest-tests` and `pnpm check:comments` (expect `0 finding(s), 0 failing`)
 4. `pnpm test` (node:test; writes `reports/junit.xml`; about 11 s, 209 tests on 2026-11-28)
 5. `pnpm check:no-skips` (must run AFTER `pnpm test`; reads the JUnit report)
 6. Only if `sast/rules/` changed: `pnpm test:rules` (`semgrep --test --config sast/rules sast/rules`)
