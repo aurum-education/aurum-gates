@@ -22,8 +22,10 @@ export const MASS_AFTER = 5; // more than this many new fingerprints in one hour
 export const CAP_PER_HOUR = 10;
 const HOUR = 36e5;
 // Release, deploy and ops runs are never rerun: a half-applied deploy is not idempotent.
-export const NO_RERUN = /^(release|deploy|spasync|ops-|promote|rollback|failover|keymaint)/;
-const DEPLOY = /^(release|deploy|spasync|ops-)/;
+// aurum-infra's one-purpose release files start with their environment (ADR-0040 amendment 2).
+const ENV_RELEASE = 'prod-(release|rollback|infra|hold)|test-(release|rollback|gate-drill)|dev-rollback';
+export const NO_RERUN = new RegExp(`^(release|deploy|spasync|ops-|promote|rollback|failover|keymaint|${ENV_RELEASE})`);
+const DEPLOY = new RegExp(`^(release|deploy|spasync|ops-|${ENV_RELEASE})`);
 const SECURITY = /^(scan|osv|sast)/;
 /** Runner-infrastructure steps whose failure is transient: `<step name>:<conclusion>` (never message text). */
 export const TRANSIENT = new Set(['Set up job:failure', 'Initialize containers:failure']);

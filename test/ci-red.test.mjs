@@ -15,6 +15,7 @@ import {
   reportFailure,
   severity,
   triage,
+  NO_RERUN,
 } from '../src/ci-red.mjs';
 
 const NOW = new Date('2026-12-18T10:00:00Z');
@@ -118,6 +119,23 @@ describe('severity', () => {
     assert.equal(severity({ run: run({ path: '.github/workflows/release.yml' }), job: j, now: NOW }), 'sev1');
     assert.equal(severity({ run: run(), job: j, prevConclusion: 'failure', now: NOW }), 'sev1');
     assert.equal(severity({ run: run(), job: j, prevConclusion: 'success', now: NOW }), 'sev3');
+  });
+  it('treats every one-purpose release file as a release: sev1 on main, never rerun', () => {
+    for (const f of [
+      'prod-release',
+      'prod-release-undo',
+      'prod-rollback',
+      'prod-infra',
+      'prod-hold-clear',
+      'test-release-rerun',
+      'test-gate-drill',
+      'test-rollback',
+      'dev-rollback',
+    ]) {
+      assert.equal(severity({ run: run({ path: `.github/workflows/${f}.yml` }), job: j, now: NOW }), 'sev1', f);
+      assert.equal(NO_RERUN.test(f), true, f);
+    }
+    assert.equal(NO_RERUN.test('dev-api-deploy'), false);
   });
   it('a deploy off main is not sev1', () => {
     assert.equal(
