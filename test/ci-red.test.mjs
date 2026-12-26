@@ -1072,3 +1072,65 @@ describe('file mode: file, dedupe, close on green', () => {
     assert.deepEqual(calls, []);
   });
 });
+
+describe('Dependabot update runs: one workflow and job name for every ecosystem', () => {
+  const dep = (title, extra = {}) =>
+    run({ path: 'dynamic/dependabot/dependabot-updates', event: 'dynamic', display_title: title, ...extra });
+  const NPM = 'npm_and_yarn in /. - Update #1';
+  const fpOf = (title) => ops({ run: dep(title), jobs: [job('Dependabot')] })[0].fp;
+  const green = (title, ...fps) =>
+    ops({
+      run: dep(title, { conclusion: 'success' }),
+      jobs: [job('Dependabot', 'success')],
+      issues: fps.map((fp, i) => issue(fp, { number: i + 1 })),
+    })
+      .filter((o) => o.op === 'close')
+      .map((o) => o.issue);
+
+  it('tells ecosystem and directory apart, whatever the update id', () => {
+    assert.equal(fpOf(NPM), 'web-dependabot-npm-and-yarn');
+    assert.equal(fpOf('npm_and_yarn in / - Update #2'), 'web-dependabot-npm-and-yarn');
+    assert.equal(fpOf('github_actions in /., /.github/actions/* - Update #3'), 'web-dependabot-github-actions');
+    assert.equal(fpOf('docker in /ci/deploy-runner - Update #4'), 'web-dependabot-docker-ci-deploy-runner');
+    assert.match(
+      fpOf('npm_and_yarn in / for @types/node - Update #5'),
+      /^web-dependabot-npm-and-yarn-for-[0-9a-f]{8}$/,
+    );
+  });
+  it('names the ecosystem and directory on the issue', () => {
+    const [filed] = ops({ run: dep(NPM), jobs: [job('Dependabot')] });
+    assert.equal(filed.job, 'npm_and_yarn in /');
+  });
+  it('a green run of another ecosystem leaves the issue open', () => {
+    assert.deepEqual(green('github_actions in / for a/b - Update #9', fpOf(NPM)), []);
+    assert.deepEqual(green('npm_and_yarn in / - Update #9', fpOf(NPM)), [1]);
+  });
+  it('a run for named dependencies closes only its own issue', () => {
+    const eslint = 'npm_and_yarn in / for eslint - Update #6';
+    const types = 'npm_and_yarn in / for @types/node - Update #7';
+    assert.deepEqual(green(eslint, fpOf(NPM), fpOf(types), fpOf(eslint)), [3]);
+  });
+  it('a full run of the ecosystem also closes the issues of its named dependencies', () => {
+    const eslint = 'npm_and_yarn in / for eslint - Update #6';
+    assert.deepEqual(green(NPM, fpOf(eslint), fpOf('docker in /. - Update #8'), fpOf(NPM)).sort(), [1, 3]);
+  });
+  it('counts "two red in a row" per ecosystem', async () => {
+    const prior = [
+      { id: 99, conclusion: 'failure', display_title: 'docker in /. - Update #8' },
+      { id: 98, conclusion: 'success', display_title: 'npm_and_yarn in /. - Update #0' },
+    ];
+    const gh = async (path) => {
+      if (path.includes('/issues?')) return [];
+      if (path.includes('/jobs?')) return { jobs: [job('Dependabot')] };
+      return { workflow_runs: prior };
+    };
+    const r = await reportFailure({
+      gh,
+      repo: REPO,
+      event: { workflow_run: dep(NPM) },
+      config: { mode: 'report', exclude: [] },
+      now: NOW,
+    });
+    assert.equal(r.ops[0].sev, 'sev3');
+  });
+});
