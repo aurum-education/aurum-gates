@@ -53,7 +53,18 @@ const merge = (xmls) => {
  */
 // `created>=since` lists runs created in the window: an older run that was rerun recently is not seen (3 days covers a PR's rerun).
 export async function hunt({ gh, repo, workflow = 'pr.yml', since, dryRun = false }) {
-  const stats = { runs: 0, reruns: 0, infra: 0, noReport: 0, tests: 0, filed: [], existing: 0, found: [], open: [] };
+  const stats = {
+    runs: 0,
+    reruns: 0,
+    infra: 0,
+    noReport: 0,
+    tooLarge: [],
+    tests: 0,
+    filed: [],
+    existing: 0,
+    found: [],
+    open: [],
+  };
   const records = [];
   for (let page = 1; page <= 10; page += 1) {
     const { workflow_runs: runs } = await gh(
@@ -78,12 +89,20 @@ export async function hunt({ gh, repo, workflow = 'pr.yml', since, dryRun = fals
           xmls.push(...junitFromZip(await gh(`/repos/${repo}/actions/artifacts/${a.id}/zip`, { raw: true })));
         return names.length ? merge(xmls) : null;
       };
-      const [first, last] = [await read(1), await read(run.run_attempt)];
+      const link = `https://github.com/${repo}/actions/runs/${run.id}`;
+      let first, last;
+      try {
+        [first, last] = [await read(1), await read(run.run_attempt)];
+      } catch (error) {
+        // One oversized report must not hide the flakes of every other run; the caller still fails for it.
+        if (error.code !== 'ERR_BUFFER_TOO_LARGE') throw error;
+        stats.tooLarge.push(link);
+        continue;
+      }
       if (!first?.files || !last?.files) {
         stats.noReport += 1;
         continue;
       }
-      const link = `https://github.com/${repo}/actions/runs/${run.id}`;
       for (const r of flakeRecords({ repo, sha: run.head_sha, run: link, first, last }))
         if (r.kind === 'infra') stats.infra += 1;
         else records.push(r);

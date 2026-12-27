@@ -193,8 +193,8 @@ export async function main(argv, { root = process.cwd(), gates = GATES, hunter, 
       dryRun: args.includes('--dry-run'),
     });
     const summary = `aurum-gates flake-hunt: ${stats.reruns} rerun-passed run(s) of ${stats.runs}, ${stats.tests} flaky test(s), ${stats.filed.length} new issue(s), ${stats.existing} already open, ${stats.infra} infra-only, ${stats.noReport} without reports`;
-    const lines = [...stats.filed];
-    let code = 0;
+    const lines = [...stats.filed, ...stats.tooLarge.map((run) => `report over the read limit, not compared: ${run}`)];
+    let code = stats.tooLarge.length ? EXIT_FINDINGS : 0;
     try {
       if (args.includes('--init-ledger') && !args.includes('--dry-run')) {
         const n = initLedger({ root, found: stats.found });
