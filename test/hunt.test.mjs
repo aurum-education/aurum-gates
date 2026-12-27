@@ -111,6 +111,23 @@ describe('hunt', () => {
     assert.equal((await hunt({ gh: other, repo: 'o/web', since: '2026-11-24' })).noReport, 1);
   });
 
+  it('compares the other runs when one report is over the read limit, and says which run that was', async () => {
+    const created = [];
+    const gh = fake({
+      runs: [
+        [1, [['a.test', 'x'.repeat(65 * 1024 * 1024), true]], fixed],
+        [2, flaky, fixed],
+      ],
+      created,
+    });
+    const stats = await hunt({ gh, repo: 'o/web', since: '2026-11-24' });
+    assert.deepEqual(stats.tooLarge, ['https://github.com/o/web/actions/runs/1']);
+    assert.equal(created.length, 1);
+    const run = await main(['flake-hunt', '--repo', 'o/web', '--dry-run'], { hunter: gh });
+    assert.equal(run.code, 1);
+    assert.match(run.text, /over the read limit, not compared: .*runs\/1/);
+  });
+
   it('files nothing when an open issue has the title, and on a second night', async () => {
     const created = [];
     const gh = fake({ runs: [[1, flaky, fixed]], open: [title('a.test > one')], created });
