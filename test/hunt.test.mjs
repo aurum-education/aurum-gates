@@ -123,7 +123,12 @@ describe('hunt', () => {
     const stats = await hunt({ gh, repo: 'o/web', since: '2026-11-24' });
     assert.deepEqual(stats.tooLarge, ['https://github.com/o/web/actions/runs/1']);
     assert.equal(created.length, 1);
-    const run = await main(['flake-hunt', '--repo', 'o/web', '--dry-run'], { hunter: gh });
+    const token = process.env.GITHUB_TOKEN;
+    process.env.GITHUB_TOKEN = 'fake'; // the CLI requires one even with a fake API
+    const run = await main(['flake-hunt', '--repo', 'o/web', '--dry-run'], { hunter: gh }).finally(() => {
+      if (token === undefined) delete process.env.GITHUB_TOKEN;
+      else process.env.GITHUB_TOKEN = token;
+    });
     assert.equal(run.code, 1);
     assert.match(run.text, /over the read limit, not compared: .*runs\/1/);
   });
