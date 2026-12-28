@@ -22,6 +22,7 @@ jobs:
       contents: write # `gh pr merge --auto` needs it
       pull-requests: write
       issues: read
+      checks: read # what regression-proof proved on this head
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -50,6 +51,7 @@ jobs:
           GH_TOKEN: ${{ steps.app.outputs.token }}
           REPO: ${{ github.repository }}
           PR: ${{ github.event.pull_request.number || github.event.issue.number }}
+          CHECKS_TOKEN: ${{ github.token }}
           REVIEWERS: ${{ vars.FACTORY_REVIEWERS }}
           REVIEWER_THREADS: ${{ vars.FACTORY_REVIEWER_THREADS }} # fix PRs only (DS-133 §4.5): the named reviewer thread ids
           ALLOW_SELF: ${{ vars.FACTORY_ALLOW_SELF }} # "1": the reviewer login may be the PR author (owner decision 2026-12-20); unset: refused
