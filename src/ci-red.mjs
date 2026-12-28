@@ -691,7 +691,9 @@ export async function reportFailure({ gh, repo, event, config, now = new Date() 
     jobs =
       run.conclusion === 'startup_failure'
         ? []
-        : await list(`/repos/${repo}/actions/runs/${run.id}/jobs?per_page=100&filter=latest`);
+        : run.superseded
+          ? await list(`/repos/${repo}/actions/runs/${run.id}/attempts/${run.run_attempt}/jobs?per_page=100`)
+          : await list(`/repos/${repo}/actions/runs/${run.id}/jobs?per_page=100&filter=latest`);
     for (const j of jobs.filter((x) => FAILED.has(x.conclusion) && x.check_run_url)) {
       j.annotations = (await gh(j.check_run_url.replace('https://api.github.com', ''))).output?.annotations_count ?? 0;
     }
@@ -701,14 +703,18 @@ export async function reportFailure({ gh, repo, event, config, now = new Date() 
       // The previous run of the same Dependabot unit sits among the runs of the other ecosystems.
       const unitOf = (r) => dependabotUnit(r) && fingerprintOf({ repo, run: r });
       const unit = unitOf(run);
-      const size = unit ? 100 : 2;
+      const size = unit ? 100 : 20;
       const runs =
         (
           await gh(
             `/repos/${repo}/actions/workflows/${run.workflow_id}/runs?branch=main&status=completed&per_page=${size}`,
           )
         ).workflow_runs ?? [];
-      const prev = runs.find((r) => r.id !== run.id && (!unit || unitOf({ path: run.path, ...r }) === unit));
+      // A sweep reads a run after newer ones may have finished: "previous" is older than this run, not just latest.
+      const prev = runs.find(
+        (r) =>
+          r.id !== run.id && !(r.created_at > run.created_at) && (!unit || unitOf({ path: run.path, ...r }) === unit),
+      );
       history = { prev: prev?.conclusion };
     }
     if (!verdict.green && run.event === 'push')
@@ -735,4 +741,76 @@ export async function reportFailure({ gh, repo, event, config, now = new Date() 
   if (config.mode === 'file')
     return { lines: await applyOps({ gh, repo, ops, issues, now, rerun: config.rerun, sleep: config.sleep }), ops };
   return { lines: ops.map(describe), ops };
+}
+
+export const SWEEP_SETTLE_MS = 2 * 60_000; // a run that just completed may not be listed as completed yet
+export const SWEEP_FIRST_MS = 6 * HOUR; // the window of the first sweep, which has no predecessor
+export const SWEEP_LONGEST_RUN_MS = 3 * 864e5; // how long before the window a run that ends in it may have started
+
+/** Runs, newest first, until one older than `from`. Unfiltered: GitHub cuts a filtered run list at 1000. */
+async function listRuns(gh, repo, from) {
+  const all = [];
+  for (let page = 1; ; page += 1) {
+    const got = (await gh(`/repos/${repo}/actions/runs?per_page=100&page=${page}`)).workflow_runs ?? [];
+    all.push(...got.filter((r) => Date.parse(r.created_at) >= from));
+    if (got.length < 100 || Date.parse(got.at(-1).created_at) < from) return all;
+  }
+}
+
+/**
+ * Reports every run that completed since the last successful sweep, oldest first. The windows of two sweeps meet exactly
+ * (each ends where the next begins, both read from the sweep's own `run_started_at`), so a late or failed sweep loses
+ * nothing: the next one starts where the last good one ended.
+ */
+export async function sweepFailures({ gh, repo, runId, config, now = new Date(), sleep }) {
+  if (config.mode === 'off') return { lines: ['ci-red is off'] };
+  const self = await gh(`/repos/${repo}/actions/runs/${runId}`);
+  const before = (
+    await gh(`/repos/${repo}/actions/workflows/${self.workflow_id}/runs?event=schedule&status=success&per_page=1`)
+  ).workflow_runs?.[0];
+  const start = Date.parse(self.run_started_at);
+  const until = start - SWEEP_SETTLE_MS;
+  const since = Math.max(
+    before ? Date.parse(before.run_started_at) - SWEEP_SETTLE_MS : until - SWEEP_FIRST_MS,
+    until - REOPEN_WINDOW_MS,
+  );
+  const inWindow = (r) => Date.parse(r.updated_at) >= since && Date.parse(r.updated_at) < until;
+
+  const found = [];
+  for (const run of await listRuns(gh, repo, since - SWEEP_LONGEST_RUN_MS)) {
+    if (isReporter(run.path, run.name)) continue;
+    if (run.status === 'completed' && inWindow(run)) found.push(run);
+    // A rerun replaces the listed run: an attempt that failed inside the window is read on its own.
+    for (let n = 1; n < run.run_attempt && Date.parse(run.updated_at) >= since; n += 1) {
+      const attempt = await gh(`/repos/${repo}/actions/runs/${run.id}/attempts/${n}`);
+      if (FAILED.has(attempt.conclusion) && inWindow(attempt)) found.push({ ...attempt, superseded: true });
+    }
+  }
+  found.sort((a, b) => Date.parse(a.updated_at) - Date.parse(b.updated_at) || a.run_attempt - b.run_attempt);
+
+  // A green run only matters to an open issue of its workflow (the title names it). The newest run is always read, so
+  // the issue of a closed Dependabot PR still closes.
+  const titles = [];
+  for (const l of [LABEL, NIGHTLY]) titles.push(...(await listOpen(gh, repo, l)).map((i) => i.title ?? ''));
+  const lines = [];
+  const errors = [];
+  for (const [i, run] of found.entries()) {
+    const red = FAILED.has(run.conclusion);
+    const wanted =
+      red ||
+      i === found.length - 1 ||
+      Boolean(dependabotUnit(run)) ||
+      titles.some((t) => t.startsWith(`CI red: ${base(run.path)} / `));
+    if (!wanted) continue;
+    try {
+      const got = await reportFailure({ gh, repo, event: { workflow_run: run }, config: { ...config, sleep }, now });
+      lines.push(...got.lines.map((l) => `run ${run.id}: ${l}`));
+      // An issue filed in this sweep must be closable by a later green run of the same sweep.
+      if (red) titles.push(`CI red: ${base(run.path)} / `);
+    } catch (error) {
+      errors.push(`run ${run.id}: ${error.message}`);
+    }
+  }
+  const window = `${new Date(since).toISOString()} to ${new Date(until).toISOString()}`;
+  return { lines: [`swept ${window}: ${found.length} completed runs`, ...lines], errors };
 }

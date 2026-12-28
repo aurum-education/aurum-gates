@@ -13,7 +13,7 @@ import { LEDGER_FILE, initLedger, readLedger, verdict } from './ledger.mjs';
 import { run as runProbe } from './probe.mjs';
 import { run as runProof } from './proof.mjs';
 import { run as runGuard } from './guard.mjs';
-import { readConfig, readTransient, reportFailure } from './ci-red.mjs';
+import { readConfig, readTransient, sweepFailures } from './ci-red.mjs';
 import { relay } from './rerun-relay.mjs';
 import { nightlyGreen, nightlyIssue } from './nightly.mjs';
 import { fileIssues, scan } from './sast.mjs';
@@ -120,9 +120,9 @@ export async function main(argv, { root = process.cwd(), gates = GATES, hunter, 
     }
   }
   if (command === 'report-failure') {
-    const { GITHUB_TOKEN: token, GITHUB_REPOSITORY: repo, GITHUB_EVENT_PATH: eventPath } = process.env;
-    if (!token || !repo || !eventPath)
-      return broken('report-failure needs GITHUB_TOKEN, GITHUB_REPOSITORY and GITHUB_EVENT_PATH');
+    const { GITHUB_TOKEN: token, GITHUB_REPOSITORY: repo, GITHUB_RUN_ID: runId } = process.env;
+    if (!token || !repo || !runId)
+      return broken('report-failure needs GITHUB_TOKEN, GITHUB_REPOSITORY and GITHUB_RUN_ID');
     try {
       // A broken table must not stop the one job that files "CI is red": the filer runs on the built-in set, rerun off.
       let tableError;
@@ -133,21 +133,23 @@ export async function main(argv, { root = process.cwd(), gates = GATES, hunter, 
         tableError = error.message;
       }
       const config = readConfig(root);
-      const { lines } = await reportFailure({
+      const { lines, errors = [] } = await sweepFailures({
         gh: hunter ?? githubApi(token),
         repo,
-        event: JSON.parse(readFileSync(eventPath, 'utf8')),
+        runId,
         config: tableError ? { ...config, rerun: false } : { ...config, transient },
       });
       if (tableError)
         lines.push(`quality/transient.json is invalid, built-in signatures only, rerun off: ${tableError}`);
+      // A run that could not be read fails the sweep, so the next one covers this window again.
+      lines.push(...errors);
       const text = lines.map((l) => `report-failure: ${l}`).join('\n');
       if (process.env.GITHUB_STEP_SUMMARY)
         appendFileSync(
           process.env.GITHUB_STEP_SUMMARY,
           `### report-failure\n${lines.map((l) => `- ${l}`).join('\n')}\n`,
         );
-      return { code: tableError ? 1 : 0, summary: text, text };
+      return { code: tableError || errors.length ? 1 : 0, summary: text, text };
     } catch (error) {
       return broken(`report-failure: ${error.message}`);
     }
