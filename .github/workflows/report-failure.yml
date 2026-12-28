@@ -1,9 +1,11 @@
 name: CI · Report failure
 run-name: CI · Report failure · ${{ github.event.workflow_run.name }}
 
-# PLAN-self-healing-ci, step A. Reusable: a repo's thin caller (templates/report-failure-caller.yml) runs it on a
-# schedule, and each sweep reports the runs that completed since the last successful one. One job an hour, not one per
-# run: GitHub bills every started job a whole minute. In gate mode `report` (quality/gates.json, gate `ci-red`) it logs what it would file and
+# PLAN-self-healing-ci, step A. Reusable: a repo's thin caller (templates/report-failure-caller.yml) runs it when a
+# run fails and on a schedule, and each sweep reports the runs completed since the last one. A green run starts no job
+# (GitHub bills every started job a whole minute). The schedule, which GitHub may run hours late or not at all, only
+# closes issues on green and catches what no failure event carried.
+# In gate mode `report` (quality/gates.json, gate `ci-red`) it logs what it would file and
 # writes nothing; in `file` it files, edits and closes the issues. It reads run metadata through the Actions API; the log of a failed job is read only for a workflow named in
 # `ci-red.tailOn` and only its redacted last lines reach the issue (DS-133 §4.4a; workspace non-negotiable 2). Hosted slim runner: it needs no Docker and
 # must stay off the CI pool (the aurum-site runner test).
@@ -24,8 +26,19 @@ permissions: {}
 
 jobs:
   report:
-    if: ${{ github.event_name == 'schedule' }}
-    # Two sweeps at once would count one failure twice.
+    # A run that did not fail, and a failed run of a feature branch or a person's PR, starts nothing (`triage` in
+    # src/ci-red.mjs); the reporter's own runs never come back through here.
+    if: >-
+      ${{ github.event_name == 'schedule'
+      || (github.event_name == 'workflow_run'
+      && !startsWith(github.event.workflow_run.name, 'CI · Report failure')
+      && contains(fromJSON('["failure","timed_out","startup_failure"]'), github.event.workflow_run.conclusion)
+      && ((contains(fromJSON('["pull_request","pull_request_target"]'), github.event.workflow_run.event)
+      && startsWith(github.event.workflow_run.head_branch, 'dependabot/')
+      && github.event.workflow_run.head_repository.full_name == github.repository)
+      || (!contains(fromJSON('["pull_request","pull_request_target"]'), github.event.workflow_run.event)
+      && github.event.workflow_run.head_branch == 'main'))) }}
+    # Two sweeps at once would count one failure twice. A waiting one that a newer one replaces loses nothing.
     concurrency:
       group: ci-red-sweep
       cancel-in-progress: false

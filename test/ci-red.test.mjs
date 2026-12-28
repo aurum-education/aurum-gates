@@ -802,10 +802,33 @@ describe('the sweep', () => {
   const sweep = (api) => sweepFailures({ gh: api.gh, repo: REPO, runId: '900', config, now: NOW });
   const done = (over) => run({ status: 'completed', created_at: at(-30), updated_at: at(-20), ...over });
 
-  it('the caller runs it on a schedule, never once per run', () => {
+  it('the caller runs it on every completed run and on a schedule', () => {
     const caller = readFileSync('templates/report-failure-caller.yml', 'utf8');
     assert.match(caller, /^ {2}schedule:\n {4}- cron: /m);
-    assert.doesNotMatch(caller, /workflow_run:/);
+    assert.match(caller, /^ {2}workflow_run:$/m);
+  });
+  it('starts a job for a failed run only: a green one is skipped and unbilled', () => {
+    const text = readFileSync('.github/workflows/report-failure.yml', 'utf8');
+    const cond = text.slice(text.indexOf('  report:\n'), text.indexOf('    concurrency:'));
+    assert.ok(cond.includes('["failure","timed_out","startup_failure"]'));
+    assert.ok(cond.includes('github.event.workflow_run.conclusion)'));
+    assert.ok(cond.includes("!startsWith(github.event.workflow_run.name, 'CI · Report failure')"));
+    assert.ok(cond.includes("github.event.workflow_run.head_branch == 'main'"));
+  });
+  it('the run that started the sweep is in its window, and a run of the relay is no sweep', async () => {
+    const api = swept([done({ updated_at: at(-0.1) })], { last: at(-60) });
+    assert.match((await sweep(api)).lines[0], /1 completed runs$/);
+    const relay = swept([done({ updated_at: at(-90) })], { last: at(-60) });
+    const gh = async (p) =>
+      p.includes('status=success')
+        ? {
+            workflow_runs: [
+              { event: 'issues', run_started_at: at(-60) },
+              { event: 'schedule', run_started_at: at(-120) },
+            ],
+          }
+        : relay.gh(p);
+    assert.match((await sweepFailures({ gh, repo: REPO, runId: '900', config, now: NOW })).lines[0], /1 completed/);
   });
   it('reads exactly the runs completed since the last good sweep, oldest first', async () => {
     const api = swept(
@@ -813,7 +836,7 @@ describe('the sweep', () => {
         done({ id: 3, updated_at: at(-10) }),
         done({ id: 2, updated_at: at(-40) }),
         done({ id: 1, updated_at: at(-70) }),
-        done({ id: 4, updated_at: at(-1) }),
+        done({ id: 4, updated_at: at(1) }),
         done({ id: 5, status: 'in_progress', conclusion: null }),
         done({ id: 6, path: '.github/workflows/report-failure-caller.yml' }),
       ],
@@ -824,9 +847,8 @@ describe('the sweep', () => {
     assert.deepEqual([...new Set(lines.slice(1).map((l) => l.split(':')[0]))], ['run 2', 'run 3']);
     assert.deepEqual(errors, []);
   });
-  it('the next window starts where this one ends', async () => {
-    const boundary = done({ id: 7, updated_at: at(-2) });
-    assert.match((await sweep(swept([boundary], { last: at(-60) }))).lines[0], /0 completed runs$/);
+  it('the next window overlaps the end of this one', async () => {
+    const boundary = done({ id: 7, updated_at: at(-1) });
     const next = swept([boundary], { last: NOW.toISOString(), start: at(60) });
     const r = await sweepFailures({ gh: next.gh, repo: REPO, runId: '900', config, now: NOW });
     assert.match(r.lines[0], /1 completed runs$/);
