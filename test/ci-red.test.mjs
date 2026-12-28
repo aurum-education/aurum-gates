@@ -44,7 +44,7 @@ const swept = (runs, { last, start = NOW.toISOString(), attempts = {}, broken, o
     const p = path.split('?')[0].replace(`/repos/${REPO}`, '');
     calls.push(p);
     if (broken && p.endsWith(broken)) throw new Error('HTTP 502');
-    if (p === '/actions/runs/900') return { workflow_id: 50, run_started_at: start };
+    if (p === '/actions/runs/900') return { id: 900, workflow_id: 50, run_started_at: start };
     if (p === '/actions/workflows/50/runs')
       return { workflow_runs: path.includes('status=success') ? (last ? [{ run_started_at: last }] : []) : mine };
     if (p === '/actions/runs') return { workflow_runs: path.includes('status=') ? old : runs };
