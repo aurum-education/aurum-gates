@@ -908,6 +908,22 @@ describe('the sweep', () => {
     assert.equal(issues[0].state, 'closed');
     assert.match(issues[0].body, /^Red runs: 2$/m);
   });
+  it('closes what it filed itself when a later attempt is green and the list does not show it yet', async () => {
+    const api = swept([done({ id: 1, run_attempt: 2, conclusion: 'success' })], {
+      attempts: { 1: done({ run_attempt: 1, updated_at: at(-25) }) },
+    });
+    const closed = [];
+    const gh = async (path, { method = 'GET', body } = {}) => {
+      if (path.endsWith('/attempts/1/jobs?per_page=100')) return { jobs: [job('unit')] };
+      if (path.endsWith('/jobs?per_page=100&filter=latest')) return { jobs: [job('unit', 'success')] };
+      if (!path.includes('/issues')) return api.gh(path);
+      if (method === 'GET') return [];
+      if (method === 'PATCH') closed.push(body.state);
+      return { number: 1, state: body.state ?? 'open', created_at: NOW.toISOString(), labels: [], ...body };
+    };
+    await sweepFailures({ gh, repo: REPO, runId: '900', config: { mode: 'file', exclude: [] }, now: NOW });
+    assert.deepEqual(closed, ['closed']);
+  });
   it('a run it cannot read is named and fails the sweep', async () => {
     const api = swept([done({ id: 8 })], { broken: '/jobs' });
     const { errors } = await sweep(api);

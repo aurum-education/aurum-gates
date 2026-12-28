@@ -501,7 +501,17 @@ export async function rerunBounded({ gh, ghRerun = gh, repo, o, now, sleep = def
   return { made: true, n: done + 1 };
 }
 
-export async function applyOps({ gh, repo, ops, issues = [], now, rerun = false, sleep = defaultSleep }) {
+export async function applyOps({ gh: api, repo, ops, issues = [], now, rerun = false, sleep = defaultSleep, known }) {
+  // What was written here stands over a later list: GitHub lists a new or changed issue late.
+  const gh = async (path, options) => {
+    const got = await api(path, options);
+    if (known && options?.method) {
+      const labelled = /\/issues\/(\d+)\/labels/.exec(path)?.[1];
+      if (got?.number) known.set(got.number, got);
+      else if (Array.isArray(got) && known.has(Number(labelled))) known.get(Number(labelled)).labels = got;
+    }
+    return got;
+  };
   const stamp = now.toISOString();
   const lines = [];
   // The tail is read only for an op that carries a tailJob (workflow named in tailOn); no log, no tail, never an error.
@@ -691,7 +701,7 @@ async function withPrAuthor(gh, repo, run) {
 }
 
 /** Reads what the plan needs and returns `{ mode, lines }`. `gh(path, { method, body })` is the GitHub API. */
-export async function reportFailure({ gh, repo, event, config, now = new Date() }) {
+export async function reportFailure({ gh, repo, event, config, now = new Date(), known = new Map() }) {
   if (!event.workflow_run) throw new Error('the event is not a workflow_run');
   if (config.mode === 'off') return { lines: ['ci-red is off'] };
   const run = await withPrAuthor(gh, repo, event.workflow_run);
@@ -702,8 +712,9 @@ export async function reportFailure({ gh, repo, event, config, now = new Date() 
     issues.push(...(await listOpen(gh, repo, l)));
     issues.push(...(await gh(`/repos/${repo}/issues?labels=${l}&state=closed&since=${since}&per_page=100`)));
   }
+  const current = [...issues.filter((i) => !known.has(i.number)), ...known.values()];
   const prStates = {};
-  for (const i of issues.filter((x) => x.state === 'open')) {
+  for (const i of current.filter((x) => x.state === 'open')) {
     const n = /^<!-- ci-red: \S+-pr(\d+) -->/m.exec(i.body ?? '')?.[1];
     if (n && !(n in prStates)) prStates[n] = (await gh(`/repos/${repo}/pulls/${n}`)).state;
   }
@@ -754,7 +765,7 @@ export async function reportFailure({ gh, repo, event, config, now = new Date() 
     jobs,
     prior,
     history,
-    issues,
+    issues: current,
     shaRuns,
     prStates,
     exclude: config.exclude,
@@ -764,7 +775,10 @@ export async function reportFailure({ gh, repo, event, config, now = new Date() 
     now,
   });
   if (config.mode === 'file')
-    return { lines: await applyOps({ gh, repo, ops, issues, now, rerun: config.rerun, sleep: config.sleep }), ops };
+    return {
+      lines: await applyOps({ gh, repo, ops, issues: current, now, rerun: config.rerun, sleep: config.sleep, known }),
+      ops,
+    };
   return { lines: ops.map(describe), ops };
 }
 
@@ -837,6 +851,7 @@ export async function sweepFailures({ gh, repo, runId, config, now = new Date(),
   for (const l of [LABEL, NIGHTLY]) titles.push(...(await listOpen(gh, repo, l)).map((i) => i.title ?? ''));
   const lines = [];
   const errors = [];
+  const known = new Map(); // the issues this sweep wrote
   for (const [i, run] of found.entries()) {
     const red = FAILED.has(run.conclusion);
     const wanted =
@@ -846,7 +861,8 @@ export async function sweepFailures({ gh, repo, runId, config, now = new Date(),
       titles.some((t) => t.startsWith(`CI red: ${base(run.path)} / `));
     if (!wanted) continue;
     try {
-      const got = await reportFailure({ gh, repo, event: { workflow_run: run }, config: { ...config, sleep }, now });
+      const event = { workflow_run: run };
+      const got = await reportFailure({ gh, repo, event, config: { ...config, sleep }, now, known });
       lines.push(...got.lines.map((l) => `run ${run.id}: ${l}`));
       // An issue filed in this sweep must be closable by a later green run of the same sweep.
       if (red) titles.push(`CI red: ${base(run.path)} / `);
