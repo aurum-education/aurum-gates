@@ -1,5 +1,5 @@
-name: Build · Gates release tag
-run-name: Build · Gates release tag · ${{ github.sha }}
+name: Build · Tag gates
+run-name: Build · Tag gates · ${{ github.sha }}
 
 # A release is the version in package.json on main (README § Release): consumers pin the tag's codeload tarball
 # (DS-059 §4.1). Merging a version bump is all a release needs: this run checks the commit and tags vX.Y.Z when no tag
@@ -18,29 +18,35 @@ concurrency:
 
 jobs:
   tag:
+    name: Tag release
     runs-on: ubuntu-slim # ADR-0108: no Docker, 1 vCPU, short
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Check out code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
           persist-credentials: false # the checks run without a token that could push; the tag step passes its own
-      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+      - name: Set up pnpm
+        uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - name: Set up Node
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version-file: .nvmrc
           cache: pnpm
-      - name: Decide what this run does
+      - name: Check version
         id: release
         run: |
           tag="v$(node -p "require('./package.json').version")"
           echo "tag=$tag" >> "$GITHUB_OUTPUT"
           if [ "$GITHUB_REF_NAME" != main ]; then echo "::error::Releases come from main only"; exit 1; fi
           if git rev-parse -q --verify "refs/tags/$tag" > /dev/null; then echo "tag_missing=false" >> "$GITHUB_OUTPUT"; else echo "tag_missing=true" >> "$GITHUB_OUTPUT"; fi
-      - if: steps.release.outputs.tag_missing == 'true'
+      - name: Install dependencies
+        if: steps.release.outputs.tag_missing == 'true'
         run: pnpm install --frozen-lockfile
-      - if: steps.release.outputs.tag_missing == 'true'
+      - name: Run checks
+        if: steps.release.outputs.tag_missing == 'true'
         run: pnpm format:check && pnpm check:honest-tests && pnpm test && pnpm check:no-skips
-      - name: Tag the release
+      - name: Tag release
         if: steps.release.outputs.tag_missing == 'true'
         env:
           TAG: ${{ steps.release.outputs.tag }}
