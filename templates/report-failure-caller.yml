@@ -5,6 +5,9 @@ run-name: CI · Report failure caller · ${{ github.event_name }}
 # aurum-education/aurum-gates; keep them identical, and change TAG (both places) only there. Mode and the list of
 # workflows that already file their own issue: gate `ci-red` in quality/gates.json.
 on:
+  workflow_run:
+    workflows: ['*']
+    types: [completed]
   schedule:
     - cron: '23 * * * *'
   issues:
@@ -12,9 +15,9 @@ on:
 permissions: {}
 jobs:
   report:
-    uses: aurum-education/aurum-gates/.github/workflows/report-failure.yml@v1.31.1
+    uses: aurum-education/aurum-gates/.github/workflows/report-failure.yml@v1.32.0
     with:
-      tag: v1.31.1
+      tag: v1.32.0
     secrets: inherit
     permissions:
       actions: read

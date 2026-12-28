@@ -798,21 +798,25 @@ async function listRuns(gh, repo, since, until) {
 }
 
 /**
- * Reports every run that completed since the last successful sweep, oldest first. The windows of two sweeps meet exactly
- * (each ends where the next begins, both read from the sweep's own `run_started_at`), so a late or failed sweep loses
- * nothing: the next one starts where the last good one ended.
+ * Reports every run that completed since the last successful sweep, oldest first. A window starts a little before the
+ * previous sweep began and `Counted to` makes the overlap a no-op, so a late or failed sweep loses nothing.
  */
 export async function sweepFailures({ gh, repo, runId, config, now = new Date(), sleep }) {
   if (config.mode === 'off') return { lines: ['ci-red is off'] };
   const self = await gh(`/repos/${repo}/actions/runs/${runId}`);
-  const mine = `workflows/${self.workflow_id}/runs?event=schedule&`;
-  const before = (await gh(`/repos/${repo}/actions/${mine}status=success&per_page=1`)).workflow_runs?.[0];
+  const mine = `workflows/${self.workflow_id}/runs?`;
+  // A successful run of this caller swept (or, before the switch, reported its own run): only `issues` runs the relay.
+  const good = (await gh(`/repos/${repo}/actions/${mine}status=success&per_page=30`)).workflow_runs ?? [];
+  const before = good.find((r) => r.id !== self.id && r.event !== 'issues');
   const start = Date.parse(self.run_started_at);
-  const until = start - SWEEP_SETTLE_MS;
+  const until = start; // the failed run that started this sweep is in it; the next window overlaps
   // With no good sweep yet the window is fixed to the first one ever, so failed first sweeps do not slide past anything.
   const since = before
     ? Date.parse(before.run_started_at) - SWEEP_SETTLE_MS
-    : Math.min(start, ...(await pages(gh, repo, mine)).map((r) => Date.parse(r.run_started_at))) - SWEEP_FIRST_MS;
+    : Math.min(
+        start,
+        ...(await pages(gh, repo, mine)).filter((r) => r.event !== 'issues').map((r) => Date.parse(r.run_started_at)),
+      ) - SWEEP_FIRST_MS;
   const inWindow = (r) => Date.parse(r.updated_at) >= since && Date.parse(r.updated_at) < until;
 
   const found = [];
