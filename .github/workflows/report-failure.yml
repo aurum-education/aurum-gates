@@ -62,7 +62,8 @@ jobs:
     concurrency:
       group: rerun-relay-${{ github.event.issue.number }}
       cancel-in-progress: false
-    runs-on: ubuntu-slim
+    runs-on: ubuntu-latest # hosted: it holds FACTORY_APP_KEY, and no secret runs on a slim runner (aurum-infra org/bot-app.md)
+    environment: factory # the caller repository's: the key lives there, limited to main (RB-064)
     timeout-minutes: 10
     permissions:
       actions: read # the run behind the issue, its jobs and the reruns of the day
