@@ -38,15 +38,16 @@ const run = (extra = {}) => ({
 });
 const at = (min) => new Date(NOW.getTime() + min * 60_000).toISOString();
 /** A GitHub for one sweep that started now: `runs` newest first, `last` the start of the previous good sweep. */
-const swept = (runs, { last, start = NOW.toISOString(), attempts = {}, broken } = {}) => {
+const swept = (runs, { last, start = NOW.toISOString(), attempts = {}, broken, old = [], mine = [] } = {}) => {
   const calls = [];
   const gh = async (path) => {
     const p = path.split('?')[0].replace(`/repos/${REPO}`, '');
     calls.push(p);
     if (broken && p.endsWith(broken)) throw new Error('HTTP 502');
     if (p === '/actions/runs/900') return { workflow_id: 50, run_started_at: start };
-    if (p === '/actions/workflows/50/runs') return { workflow_runs: last ? [{ run_started_at: last }] : [] };
-    if (p === '/actions/runs') return { workflow_runs: runs };
+    if (p === '/actions/workflows/50/runs')
+      return { workflow_runs: path.includes('status=success') ? (last ? [{ run_started_at: last }] : []) : mine };
+    if (p === '/actions/runs') return { workflow_runs: path.includes('status=') ? old : runs };
     const attempt = /^\/actions\/runs\/\d+\/attempts\/(\d+)$/.exec(p)?.[1];
     if (attempt) return attempts[attempt];
     if (p.endsWith('/jobs')) return { jobs: [job('unit')] };
@@ -713,13 +714,13 @@ describe('readConfig and reportFailure', () => {
     assert.equal(r.code, 0);
     assert.match(r.text, /1 completed runs\nreport-failure: run 100: would file/);
   });
-  it('a broken quality/transient.json still files the red run, with rerun off, and the CLI exits 1', async () => {
+  it('a broken quality/transient.json still files the red run, with rerun off, and the sweep stays green', async () => {
     const root = rootWith({ 'ci-red': { mode: 'report', rerun: true } });
     writeFileSync(join(root, 'quality/transient.json'), '{ not json');
     const r = await withEnv(env, () => main(['report-failure'], { root, hunter: swept([red]).gh }));
-    assert.equal(r.code, 1);
+    assert.equal(r.code, 0);
     assert.match(r.text, /would file/);
-    assert.match(r.text, /quality\/transient\.json is invalid, built-in signatures only, rerun off/);
+    assert.match(r.text, /::warning::quality\/transient\.json is invalid, built-in signatures only, rerun off/);
   });
   it('the CLI needs its environment', async () => {
     const r = await withEnv({}, () => main(['report-failure'], { root: rootWith({}) }));
@@ -846,6 +847,44 @@ describe('the sweep', () => {
       lines.slice(1).map((l) => l.split(':')[0]),
       ['run 2'],
     );
+  });
+  it('finds a red run of weeks ago that only now ended', async () => {
+    const held = done({ id: 9, created_at: at(-30 * 1440), updated_at: at(-20) });
+    assert.match((await sweep(swept([], { last: at(-60), old: [held] }))).lines[0], /1 completed runs$/);
+  });
+  it('a failed first sweep does not move the first window', async () => {
+    const early = done({ updated_at: at(-10 * 60) });
+    const api = swept([early], { mine: [{ run_started_at: at(-5 * 60) }] });
+    assert.match((await sweep(api)).lines[0], /1 completed runs$/);
+  });
+  it('plans no rerun for a replaced attempt', () => {
+    const red = done({ superseded: true });
+    const jobs = [job('unit', 'failure', 'Set up job')];
+    assert.ok(!plan({ repo: REPO, run: red, jobs, now: NOW }).some((o) => o.op === 'rerun'));
+  });
+  it('a repeated window counts no run twice and reopens nothing', async () => {
+    const issues = [];
+    const red = (id, m) => done({ id, updated_at: at(m), html_url: `https://x/runs/${id}` });
+    const reds = [red(2, -10), red(1, -20)];
+    const api = swept([...reds, done({ id: 3, updated_at: at(-5) })], { last: at(-60) });
+    const gh = async (path, { method = 'GET', body } = {}) => {
+      if (path.endsWith('/runs/3/jobs?per_page=100&filter=latest')) throw new Error('HTTP 502');
+      if (!path.includes('/issues')) return api.gh(path);
+      if (method === 'GET') return issues.filter((i) => path.includes(`state=${i.state}`)).map((i) => ({ ...i }));
+      if (path.endsWith('/issues')) {
+        const made = { number: 1, state: 'open', created_at: NOW.toISOString(), ...body, labels: [] };
+        issues.push(made);
+        return made;
+      }
+      if (method === 'PATCH') Object.assign(issues[0], body);
+      return {};
+    };
+    const once = () => sweepFailures({ gh, repo: REPO, runId: '900', config: { mode: 'file', exclude: [] }, now: NOW });
+    await once();
+    Object.assign(issues[0], { state: 'closed', closed_at: NOW.toISOString() });
+    assert.equal((await once()).errors.length, 1);
+    assert.equal(issues[0].state, 'closed');
+    assert.match(issues[0].body, /^Red runs: 2$/m);
   });
   it('a run it cannot read is named and fails the sweep', async () => {
     const api = swept([done({ id: 8 })], { broken: '/jobs' });

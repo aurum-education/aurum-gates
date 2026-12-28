@@ -140,7 +140,8 @@ export async function main(argv, { root = process.cwd(), gates = GATES, hunter, 
         config: tableError ? { ...config, rerun: false } : { ...config, transient },
       });
       if (tableError)
-        lines.push(`quality/transient.json is invalid, built-in signatures only, rerun off: ${tableError}`);
+        // A warning, not a failure: a failed sweep is repeated, and this table does not change until someone edits it.
+        lines.push(`::warning::quality/transient.json is invalid, built-in signatures only, rerun off: ${tableError}`);
       // A run that could not be read fails the sweep, so the next one covers this window again.
       lines.push(...errors);
       const text = lines.map((l) => `report-failure: ${l}`).join('\n');
@@ -149,7 +150,7 @@ export async function main(argv, { root = process.cwd(), gates = GATES, hunter, 
           process.env.GITHUB_STEP_SUMMARY,
           `### report-failure\n${lines.map((l) => `- ${l}`).join('\n')}\n`,
         );
-      return { code: tableError || errors.length ? 1 : 0, summary: text, text };
+      return { code: errors.length ? 1 : 0, summary: text, text };
     } catch (error) {
       return broken(`report-failure: ${error.message}`);
     }
