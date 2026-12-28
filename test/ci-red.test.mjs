@@ -8,6 +8,7 @@ import { main } from '../src/cli.mjs';
 import {
   DEPENDABOT,
   applyOps,
+  sweepFailures,
   fingerprint,
   plan,
   readConfig,
@@ -35,6 +36,26 @@ const run = (extra = {}) => ({
   actor: { login: 'someone' },
   ...extra,
 });
+const at = (min) => new Date(NOW.getTime() + min * 60_000).toISOString();
+/** A GitHub for one sweep that started now: `runs` newest first, `last` the start of the previous good sweep. */
+const swept = (runs, { last, start = NOW.toISOString(), attempts = {}, broken, old = [], mine = [] } = {}) => {
+  const calls = [];
+  const gh = async (path) => {
+    const p = path.split('?')[0].replace(`/repos/${REPO}`, '');
+    calls.push(p);
+    if (broken && p.endsWith(broken)) throw new Error('HTTP 502');
+    if (p === '/actions/runs/900') return { workflow_id: 50, run_started_at: start };
+    if (p === '/actions/workflows/50/runs')
+      return { workflow_runs: path.includes('status=success') ? (last ? [{ run_started_at: last }] : []) : mine };
+    if (p === '/actions/runs') return { workflow_runs: path.includes('status=') ? old : runs };
+    const attempt = /^\/actions\/runs\/\d+\/attempts\/(\d+)$/.exec(p)?.[1];
+    if (attempt) return attempts[attempt];
+    if (p.endsWith('/jobs')) return { jobs: [job('unit')] };
+    if (p.startsWith('/actions/')) return { workflow_runs: [] };
+    return [];
+  };
+  return { gh, calls };
+};
 const job = (name, conclusion = 'failure', step = 'Run tests') => ({
   name,
   conclusion,
@@ -686,24 +707,20 @@ describe('readConfig and reportFailure', () => {
       }
     }
   };
-  it('the CLI reads the event file and prints what it would do', async () => {
-    const root = rootWith({});
-    const event = join(root, 'event.json');
-    writeFileSync(event, JSON.stringify({ workflow_run: run({ event: 'pull_request' }) }));
-    const env = { GITHUB_TOKEN: 't', GITHUB_REPOSITORY: REPO, GITHUB_EVENT_PATH: event };
-    const r = await withEnv(env, () => main(['report-failure'], { root, hunter: fake() }));
-    assert.deepEqual([r.code, r.text], [0, 'report-failure: skip: pull-request']);
+  const env = { GITHUB_TOKEN: 't', GITHUB_REPOSITORY: REPO, GITHUB_RUN_ID: '900' };
+  const red = run({ status: 'completed', created_at: at(-30), updated_at: at(-20) });
+  it('the CLI sweeps and prints what it would do', async () => {
+    const r = await withEnv(env, () => main(['report-failure'], { root: rootWith({}), hunter: swept([red]).gh }));
+    assert.equal(r.code, 0);
+    assert.match(r.text, /1 completed runs\nreport-failure: run 100: would file/);
   });
-  it('a broken quality/transient.json still files the red run, with rerun off, and the CLI exits 1', async () => {
+  it('a broken quality/transient.json still files the red run, with rerun off, and the sweep stays green', async () => {
     const root = rootWith({ 'ci-red': { mode: 'report', rerun: true } });
     writeFileSync(join(root, 'quality/transient.json'), '{ not json');
-    const event = join(root, 'event.json');
-    writeFileSync(event, JSON.stringify({ workflow_run: run() }));
-    const env = { GITHUB_TOKEN: 't', GITHUB_REPOSITORY: REPO, GITHUB_EVENT_PATH: event };
-    const r = await withEnv(env, () => main(['report-failure'], { root, hunter: fake() }));
-    assert.equal(r.code, 1);
+    const r = await withEnv(env, () => main(['report-failure'], { root, hunter: swept([red]).gh }));
+    assert.equal(r.code, 0);
     assert.match(r.text, /would file/);
-    assert.match(r.text, /quality\/transient\.json is invalid, built-in signatures only, rerun off/);
+    assert.match(r.text, /^::warning::quality\/transient\.json is invalid, built-in signatures only, rerun off/m);
   });
   it('the CLI needs its environment', async () => {
     const r = await withEnv({}, () => main(['report-failure'], { root: rootWith({}) }));
@@ -780,27 +797,99 @@ describe('report-failure workflow permissions', () => {
   });
 });
 
-describe('the hosted job starts only for a run `triage` can report', () => {
-  // A started hosted job costs a whole minute however short it is; a skipped one costs nothing. The job's `if` carries
-  // the cheap part of `triage`: main, or a dependabot pull request.
-  const jobIf = () => {
-    const text = readFileSync('.github/workflows/report-failure.yml', 'utf8');
-    const start = text.indexOf('  report:\n');
-    return text.slice(start, text.indexOf('    runs-on:', start));
-  };
-  it('names main, both pull request events and a dependabot branch of this repo, not the actor', () => {
-    const cond = jobIf();
-    assert.ok(cond.includes("github.event.workflow_run.head_branch == 'main'"));
-    assert.ok(cond.includes('["pull_request","pull_request_target"]'));
-    assert.ok(cond.includes("startsWith(github.event.workflow_run.head_branch, 'dependabot/')"));
-    assert.ok(cond.includes('github.event.workflow_run.head_repository.full_name == github.repository'));
-    assert.ok(!cond.includes('workflow_run.actor'));
+describe('the sweep', () => {
+  const config = { mode: 'report', exclude: [] };
+  const sweep = (api) => sweepFailures({ gh: api.gh, repo: REPO, runId: '900', config, now: NOW });
+  const done = (over) => run({ status: 'completed', created_at: at(-30), updated_at: at(-20), ...over });
+
+  it('the caller runs it on a schedule, never once per run', () => {
+    const caller = readFileSync('templates/report-failure-caller.yml', 'utf8');
+    assert.match(caller, /^ {2}schedule:\n {4}- cron: /m);
+    assert.doesNotMatch(caller, /workflow_run:/);
   });
-  it('agrees with triage on who is skipped', () => {
-    assert.equal(triage(run({ event: 'pull_request', actor: { login: 'a-person' } })).skip, 'pull-request');
-    assert.equal(triage(run({ event: 'push', head_branch: 'feature' })).skip, 'not-main');
-    assert.equal(triage(run({ event: 'pull_request', pr_author: DEPENDABOT })).skip, undefined);
-    assert.equal(triage(run({ event: 'push', head_branch: 'main' })).skip, undefined);
+  it('reads exactly the runs completed since the last good sweep, oldest first', async () => {
+    const api = swept(
+      [
+        done({ id: 3, updated_at: at(-10) }),
+        done({ id: 2, updated_at: at(-40) }),
+        done({ id: 1, updated_at: at(-70) }),
+        done({ id: 4, updated_at: at(-1) }),
+        done({ id: 5, status: 'in_progress', conclusion: null }),
+        done({ id: 6, path: '.github/workflows/report-failure-caller.yml' }),
+      ],
+      { last: at(-60) },
+    );
+    const { lines, errors } = await sweep(api);
+    assert.match(lines[0], /2 completed runs$/);
+    assert.deepEqual([...new Set(lines.slice(1).map((l) => l.split(':')[0]))], ['run 2', 'run 3']);
+    assert.deepEqual(errors, []);
+  });
+  it('the next window starts where this one ends', async () => {
+    const boundary = done({ id: 7, updated_at: at(-2) });
+    assert.match((await sweep(swept([boundary], { last: at(-60) }))).lines[0], /0 completed runs$/);
+    const next = swept([boundary], { last: NOW.toISOString(), start: at(60) });
+    const r = await sweepFailures({ gh: next.gh, repo: REPO, runId: '900', config, now: NOW });
+    assert.match(r.lines[0], /1 completed runs$/);
+  });
+  it('reports a failed attempt that a rerun has replaced', async () => {
+    const api = swept([done({ id: 1, run_attempt: 2, conclusion: 'success' })], {
+      attempts: { 1: done({ run_attempt: 1, updated_at: at(-25) }) },
+    });
+    const { lines } = await sweep(api);
+    assert.match(lines.join('\n'), /would file/);
+    assert.ok(api.calls.includes('/actions/runs/1/attempts/1/jobs'));
+  });
+  it('skips a green run that no open issue waits for, but reads the newest', async () => {
+    const green = (id, m) => done({ id, conclusion: 'success', updated_at: at(m) });
+    const api = swept([green(1, -30), green(2, -20)]);
+    const { lines } = await sweep(api);
+    assert.deepEqual(
+      lines.slice(1).map((l) => l.split(':')[0]),
+      ['run 2'],
+    );
+  });
+  it('finds a red run of weeks ago that only now ended', async () => {
+    const held = done({ id: 9, created_at: at(-30 * 1440), updated_at: at(-20) });
+    assert.match((await sweep(swept([], { last: at(-60), old: [held] }))).lines[0], /1 completed runs$/);
+  });
+  it('a failed first sweep does not move the first window', async () => {
+    const early = done({ updated_at: at(-10 * 60) });
+    const api = swept([early], { mine: [{ run_started_at: at(-5 * 60) }] });
+    assert.match((await sweep(api)).lines[0], /1 completed runs$/);
+  });
+  it('plans no rerun for a replaced attempt', () => {
+    const red = done({ superseded: true });
+    const jobs = [job('unit', 'failure', 'Set up job')];
+    assert.ok(!plan({ repo: REPO, run: red, jobs, now: NOW }).some((o) => o.op === 'rerun'));
+  });
+  it('a repeated window counts no run twice and reopens nothing', async () => {
+    const issues = [];
+    const red = (id, m) => done({ id, updated_at: at(m), html_url: `https://x/runs/${id}` });
+    const reds = [red(2, -10), red(1, -20)];
+    const api = swept([...reds, done({ id: 3, updated_at: at(-5) })], { last: at(-60) });
+    const gh = async (path, { method = 'GET', body } = {}) => {
+      if (path.endsWith('/runs/3/jobs?per_page=100&filter=latest')) throw new Error('HTTP 502');
+      if (!path.includes('/issues')) return api.gh(path);
+      if (method === 'GET') return issues.filter((i) => path.includes(`state=${i.state}`)).map((i) => ({ ...i }));
+      if (path.endsWith('/issues')) {
+        const made = { number: 1, state: 'open', created_at: NOW.toISOString(), ...body, labels: [] };
+        issues.push(made);
+        return made;
+      }
+      if (method === 'PATCH') Object.assign(issues[0], body);
+      return {};
+    };
+    const once = () => sweepFailures({ gh, repo: REPO, runId: '900', config: { mode: 'file', exclude: [] }, now: NOW });
+    await once();
+    Object.assign(issues[0], { state: 'closed', closed_at: NOW.toISOString() });
+    assert.equal((await once()).errors.length, 1);
+    assert.equal(issues[0].state, 'closed');
+    assert.match(issues[0].body, /^Red runs: 2$/m);
+  });
+  it('a run it cannot read is named and fails the sweep', async () => {
+    const api = swept([done({ id: 8 })], { broken: '/jobs' });
+    const { errors } = await sweep(api);
+    assert.deepEqual(errors, ['run 8: HTTP 502']);
   });
 });
 
