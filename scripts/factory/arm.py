@@ -5,15 +5,15 @@ Env: GH_TOKEN, REPO (owner/name), PR (digits), REVIEWERS (comma, the named revie
 Output: one line, ok or the refusal reason (a fixed phrase, never PR text)."""
 import json, os, re, subprocess, sys, time
 sys.path.insert(0, os.path.dirname(__file__))
-from automerge import decide
+from automerge import decide, regression_test
 
 def status_of(stderr):
     """The HTTP status gh prints on failure ("gh: ... (HTTP 502)"), or None. Only the three digits are used, never the message."""
     m = re.search(r"HTTP (\d{3})", stderr or ""); return int(m.group(1)) if m else None
 
-def gh(*a, inp=None, sleep=time.sleep):
+def gh(*a, inp=None, sleep=time.sleep, token=None):
     for attempt in (0, 1):
-        r = subprocess.run(["gh", "api", *a], input=inp, capture_output=True, text=True)
+        r = subprocess.run(["gh", "api", *a], input=inp, capture_output=True, text=True, env=dict(os.environ, GH_TOKEN=token) if token else None)
         if not r.returncode: return json.loads(r.stdout) if r.stdout.strip() else None
         code = status_of(r.stderr)
         if attempt == 0 and code is not None and 500 <= code < 600: sleep(5); continue  # a 5xx is retried once, a 4xx never
@@ -45,6 +45,19 @@ def regression_enforced(repo, ref, fetch=None):
         return gates.get("regression-proof", {}).get("mode") == "enforce"
     except (SystemExit, KeyError, ValueError, TypeError, AttributeError): return False
 
+def proof_passed(repo, sha, test, fetch=None):
+    """A green `regression-proof` check of this head carries a `proven` notice naming the body's test (DS-133 §4.5). The job is not a required check, so
+    auto-merge would not wait for it; a green job alone also means skipped, `e2e/`, no line yet or an older body."""
+    if not test: return False
+    # The job's own token (checks: read): the factory App has no Checks permission.
+    fetch = fetch or (lambda path: gh(f"repos/{repo}/{path}", token=os.environ.get("CHECKS_TOKEN")))
+    try:
+        runs = fetch(f"commits/{sha}/check-runs?check_name=regression-proof&filter=latest&per_page=100")["check_runs"]
+        if not runs or any(r["conclusion"] != "success" for r in runs): return False
+        want = f"{test[0]}::{test[1]}"
+        return any(a.get("title") == "proven" and a.get("message", "").strip() == want for r in runs for a in fetch(f"check-runs/{int(r['id'])}/annotations?per_page=100"))
+    except (SystemExit, KeyError, TypeError, AttributeError, ValueError): return False
+
 def main():
     repo, n = os.environ["REPO"], os.environ["PR"]
     if not n.isdigit() or repo.count("/") != 1: raise SystemExit("bad input")
@@ -55,9 +68,9 @@ def main():
     comments = [{"user": c["user"]["login"], "body": c["body"]} for c in paged(f"repos/{repo}/issues/{n}/comments")]
     paused = False
     here = os.environ.get("PAUSED_REPO")
-    if here: paused = bool(gh(f"repos/{here}/issues?state=open&labels=factory:paused&per_page=1"))
-    ok, why = decide({"pr": {"head_sha": pr["head"]["sha"], "body": pr["body"], "draft": pr["draft"], "author": pr["user"]["login"]}, "files": files, "comments": comments,
-                      "reviewers": [r for r in os.environ["REVIEWERS"].split(",") if r], "paused": paused, "visible": visible_paths(), "regression_enforce": regression_enforced(repo, pr["base"]["ref"]), "reviewer_threads": [t for t in os.environ.get("REVIEWER_THREADS", "").split(",") if t], "allow_self": os.environ.get("ALLOW_SELF") == "1"})
+    if here: paused = any(gh(f"repos/{here}/issues?state=open&labels={l}&per_page=1") for l in ("factory:paused", "factory:halt"))
+    ok, why = decide({"pr": {"head_sha": pr["head"]["sha"], "body": pr["body"], "draft": pr["draft"], "author": pr["user"]["login"], "head_ref": pr["head"]["ref"]}, "files": files, "comments": comments,
+                      "reviewers": [r for r in os.environ["REVIEWERS"].split(",") if r], "paused": paused, "visible": visible_paths(), "regression_enforce": regression_enforced(repo, pr["base"]["ref"]), "proof_passed": proof_passed(repo, pr["head"]["sha"], regression_test(pr["body"])), "reviewer_threads": [t for t in os.environ.get("REVIEWER_THREADS", "").split(",") if t], "allow_self": os.environ.get("ALLOW_SELF") == "1"})
     # Without a required check, auto-merge would merge at once (RB-051): refuse to arm.
     if ok and not any(r["type"] == "required_status_checks" for r in gh(f"repos/{repo}/rules/branches/{pr['base']['ref']}")): ok, why = False, "no required checks on the base branch"
     if ok:

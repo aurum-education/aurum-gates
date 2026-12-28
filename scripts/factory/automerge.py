@@ -11,6 +11,7 @@ NEVER_PATHS = [
     (re.compile(r"(?i)(^|/)(legal|terms|privacy|dpa|consent)([/.\-_]|$)|BIZ-005|70-Business/"), "legal text"),  # any segment, directories too
     (re.compile(r"(?i)secret|roleassignment|(^|/)roles?[./]|rbac"), "secrets or roles"),
     (re.compile(r"(?i)\.bicep(param)?$"), "IaC (what-if with a Delete is not computed yet)"),  # fail closed until CI computes the what-if
+    (re.compile(r"^approval/|^scripts/approval\.mjs$|^tests/approval\.test\.mjs$"), "release approval code (owner merges)"),  # ADR-0113 decision 9; its workflows fall under .github/
 ]
 # DS-133 §4.5 item 2: the factory never edits its own rules, gates, lint, coverage or pins, for any auto-merged PR.
 NEVER_FACTORY = [
@@ -23,7 +24,14 @@ NEVER_FACTORY = [
     (re.compile(r"(?i)(^|/)(db/)?migrations?/|(^|/)schema[^/]*\.sql$"), "database or schema migration"),
 ]
 GATES_PIN = re.compile(r"^[+-].*aurum-gates/tar\.gz", re.M)
-REGRESSION = re.compile(r"(?im)^\s*regression-test:\s*(\S+?)::(.+?)\s*$")
+# Exactly the line web's and api's pr.yml read: the first that starts `regression-test:`, lower case, one space.
+TYPE_FIX = re.compile(r"(?m)^type: fix[ \t\r]*$")
+REGRESSION = re.compile(r"regression-test: (\S+?)::(.+?)[ \t\r]*")
+def regression_test(body):
+    """(path, name) of the line CI proves, or None."""
+    first = re.search(r"(?m)^regression-test:.*$", body or "")
+    m = first and REGRESSION.fullmatch(first.group(0))
+    return (m.group(1), m.group(2)) if m else None
 THREAD = lambda kind, body: (re.search(r"(?im)^\s*%s-thread:\s*(\S+)\s*$" % kind, body) or [None, None])[1]
 TEST_FILE = re.compile(r"(\.(test|spec)\.[a-z]+$)|(^|/)tests?/|\.test\.py$|_test\.py$")
 # A shared helper, fixture, snapshot or runner config can neuter every test at once: a fix PR may not touch them (fail closed).
@@ -69,9 +77,11 @@ def fix_refusal(d, body, files):
     """DS-133 §4.5 items 2 and 3: why a `type: fix` PR may not auto-merge, or None. Fail closed on every missing fact.
     Scope (stated in the spec): the checks read test files and test support; production code is the independent reviewer's."""
     if not d.get("regression_enforce"): return "fix PR in a repo where regression-proof is not enforce"
-    m = REGRESSION.search(body)
-    if not m: return "fix PR without a regression-test line"
-    path, name = m.group(1), m.group(2)
+    test = regression_test(body)
+    if not test or not TYPE_FIX.search(body): return "fix PR without a regression-test line"
+    path, name = test
+    if re.search(r"(^|/)e2e/", path): return "an e2e regression test is not proven by regression-proof"
+    if not d.get("proof_passed"): return "regression-proof has not proven this test on this head"
     added = [f for f in files if f["path"] == path and f.get("status") in ("added", "modified", "renamed")]
     if not added or not TEST_FILE.search(path): return "regression test is not a test file of this PR"
     patch = added[0].get("patch")
@@ -105,13 +115,15 @@ def decide(d):
     if re.search(r"(?im)^\s*what-if:.*\bdelete\b|\bDelete:\s*[1-9]", body): return False, "what-if with a Delete"
     why = fix_refusal(d, body, files) if is_fix else None
     if why: return False, why
+    # DS-133 §4.3 W9: the factory's own revert deletes what the reverted PR added.
+    revert = pr.get("author") == "aurum-factory[bot]" and (pr.get("head_ref") or "").startswith("revert-")
     for f in files:
         names = [f["path"]] + ([f["previous_filename"]] if f.get("previous_filename") else [])
         for name in names:
             for rx, why in NEVER_PATHS + NEVER_FACTORY:
                 if rx.search(name): return False, why
         if GATES_PIN.search(f.get("patch") or ""): return False, "aurum-gates pin"
-        if f.get("status") == "removed" and not REMOVABLE.search(f["path"]): return False, "file deleted"
+        if f.get("status") == "removed" and not revert and not REMOVABLE.search(f["path"]): return False, "file deleted"
         patch = f.get("patch")
         needs_patch = any(BASELINE.search(n) or n.startswith("vault/") for n in names)
         if needs_patch and patch is None and f.get("status") != "removed": return False, "no diff to check"  # large or binary: fail closed
