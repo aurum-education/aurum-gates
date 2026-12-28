@@ -18,11 +18,11 @@ jobs:
       actions: read # the PR runs and their report artifacts
       issues: write # one issue per flaky test
     steps:
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22
       - name: File the flaky tests
         env:
           GITHUB_TOKEN: ${{ github.token }}
-          TAG: v1.8.0
+          TAG: v1.32.0
         run: npx --yes "https://codeload.github.com/aurum-education/aurum-gates/tar.gz/refs/tags/$TAG" flake-hunt --repo "$GITHUB_REPOSITORY" --days 3
