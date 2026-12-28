@@ -908,6 +908,47 @@ describe('the sweep', () => {
     assert.equal(issues[0].state, 'closed');
     assert.match(issues[0].body, /^Red runs: 2$/m);
   });
+  it('closes what it filed itself when a later attempt is green and the list does not show it yet', async () => {
+    const api = swept([done({ id: 1, run_attempt: 2, conclusion: 'success' })], {
+      attempts: { 1: done({ run_attempt: 1, updated_at: at(-25) }) },
+    });
+    const closed = [];
+    const gh = async (path, { method = 'GET', body } = {}) => {
+      if (path.endsWith('/attempts/1/jobs?per_page=100')) return { jobs: [job('unit')] };
+      if (path.endsWith('/jobs?per_page=100&filter=latest')) return { jobs: [job('unit', 'success')] };
+      if (!path.includes('/issues')) return api.gh(path);
+      if (method === 'GET') return [];
+      if (method === 'PATCH') closed.push(body.state);
+      return { number: 1, state: body.state ?? 'open', created_at: NOW.toISOString(), labels: [], ...body };
+    };
+    await sweepFailures({ gh, repo: REPO, runId: '900', config: { mode: 'file', exclude: [] }, now: NOW });
+    assert.deepEqual(closed, ['closed']);
+  });
+  it('removes an old severity once when it updates an issue twice and the list lags', async () => {
+    const path = '.github/workflows/release.yml';
+    const red = (id, m) => done({ id, path, updated_at: at(m), html_url: `https://x/runs/${id}` });
+    const api = swept([red(3, -10), red(2, -20)], { last: at(-60) });
+    const stale = issue('web-release-unit', { labels: [{ name: 'ci-red' }, { name: 'sev3' }] });
+    let labels = stale.labels;
+    const deleted = [];
+    const gh = async (p, { method = 'GET', body } = {}) => {
+      if (!p.includes('/issues')) return api.gh(p);
+      if (method === 'GET') return p.includes('labels=ci-red&state=open') ? [structuredClone(stale)] : [];
+      if (method === 'PATCH') return { ...stale, ...body, labels: structuredClone(labels) };
+      if (method === 'POST') labels = [...labels, ...body.labels.map((name) => ({ name }))];
+      else {
+        const name = p.split('/').pop();
+        if (!labels.some((l) => l.name === name)) throw new Error('HTTP 404');
+        deleted.push(name);
+        labels = labels.filter((l) => l.name !== name);
+      }
+      return structuredClone(labels);
+    };
+    const config = { mode: 'file', exclude: [] };
+    const { errors } = await sweepFailures({ gh, repo: REPO, runId: '900', config, now: NOW });
+    assert.deepEqual(errors, []);
+    assert.deepEqual(deleted, ['sev3']);
+  });
   it('a run it cannot read is named and fails the sweep', async () => {
     const api = swept([done({ id: 8 })], { broken: '/jobs' });
     const { errors } = await sweep(api);
