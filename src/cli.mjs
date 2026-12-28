@@ -144,7 +144,8 @@ export async function main(argv, { root = process.cwd(), gates = GATES, hunter, 
         lines.push(`::warning::quality/transient.json is invalid, built-in signatures only, rerun off: ${tableError}`);
       // A run that could not be read fails the sweep, so the next one covers this window again.
       lines.push(...errors);
-      const text = lines.map((l) => `report-failure: ${l}`).join('\n');
+      // A workflow command counts only at the start of its line.
+      const text = lines.map((l) => (l.startsWith('::') ? l : `report-failure: ${l}`)).join('\n');
       if (process.env.GITHUB_STEP_SUMMARY)
         appendFileSync(
           process.env.GITHUB_STEP_SUMMARY,

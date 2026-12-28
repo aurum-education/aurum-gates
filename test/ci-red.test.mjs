@@ -720,7 +720,7 @@ describe('readConfig and reportFailure', () => {
     const r = await withEnv(env, () => main(['report-failure'], { root, hunter: swept([red]).gh }));
     assert.equal(r.code, 0);
     assert.match(r.text, /would file/);
-    assert.match(r.text, /::warning::quality\/transient\.json is invalid, built-in signatures only, rerun off/);
+    assert.match(r.text, /^::warning::quality\/transient\.json is invalid, built-in signatures only, rerun off/m);
   });
   it('the CLI needs its environment', async () => {
     const r = await withEnv({}, () => main(['report-failure'], { root: rootWith({}) }));
