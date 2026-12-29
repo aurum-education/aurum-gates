@@ -172,6 +172,89 @@ describe('severity', () => {
   });
 });
 
+describe('plan: mass and head-sha issues close', () => {
+  const mass = (...lines) => ({
+    number: 40,
+    state: 'open',
+    title: 'CI red: mass failure',
+    created_at: '2026-12-17T09:00:00Z',
+    body: ['<!-- ci-red: mass -->', 'Opened: 2026-12-18T09:00:00Z', ...lines.map((l) => `- ${l}`)].join('\n'),
+  });
+  const parent = {
+    number: 41,
+    state: 'open',
+    title: 'CI red: head abcdef1',
+    created_at: '2026-12-17T09:00:00Z',
+    body: '<!-- ci-red: sha-abcdef1 -->\nWorkflows red on this sha:\n- pr\n- release',
+  };
+  const green = (issues, extra = {}, prStates) =>
+    ops({
+      run: run({ conclusion: 'success', updated_at: '2026-12-18T09:30:00Z', ...extra }),
+      jobs: [job('unit', 'success')],
+      issues,
+      prStates,
+    }).filter((o) => o.op !== 'skip');
+
+  it('a later green run of a listed job clears its line', () => {
+    assert.deepEqual(green([mass(`${FP} 2026-12-18T09:10:00Z`, 'web-pr-e2e')]), [
+      { op: 'clear', issue: 40, fps: [FP] },
+    ]);
+    assert.deepEqual(green([mass(FP)]), [{ op: 'clear', issue: 40, fps: [FP] }]);
+  });
+  it('a green run older than the red one, or of another job, clears nothing', () => {
+    assert.deepEqual(green([mass(`${FP} 2026-12-18T09:40:00Z`)]), []);
+    assert.deepEqual(green([mass('web-pr-e2e')]), []);
+  });
+  it('a closed Dependabot PR clears its lines', () => {
+    assert.deepEqual(green([mass('web-pr-e2e-pr12')], {}, { 12: 'closed' }), [
+      { op: 'clear', issue: 40, fps: ['web-pr-e2e-pr12'] },
+    ]);
+    assert.deepEqual(green([mass('web-pr-e2e-pr12')], {}, { 12: 'open' }), []);
+  });
+  it('closes a parent once no workflow of it holds an issue or a mass line', () => {
+    assert.deepEqual(green([parent]), [{ op: 'close', issue: 41, why: 'green' }]);
+    const child = issue('web-release-unit', { title: 'CI red: release / unit' });
+    assert.deepEqual(green([parent, child]), []);
+    assert.deepEqual(green([parent, mass('web-release-e2e')]), []);
+  });
+  it('keeps a parent while a run of one of its workflows is red', () => {
+    assert.ok(!ops({ run: run(), issues: [parent] }).some((o) => o.op === 'close'));
+  });
+  it('clears the lines one by one, then closes the mass issue', async () => {
+    const found = mass(`${FP} 2026-12-18T09:10:00Z`, 'web-pr-e2e');
+    const sent = [];
+    const gh = async (path, { body }) => sent.push(body);
+    const clear = (fps) =>
+      applyOps({ gh, repo: REPO, ops: [{ op: 'clear', issue: 40, fps }], issues: [found], now: NOW });
+    await clear([FP]);
+    assert.ok(!sent[0].state && !sent[0].body.includes(FP) && sent[0].body.includes('- web-pr-e2e'));
+    await clear([FP, 'web-pr-e2e']);
+    assert.equal(sent[1].state, 'closed');
+  });
+  it('a later red run of a listed job moves its time on', async () => {
+    const sent = [];
+    const gh = async (path, { body }) => sent.push(body);
+    const found = mass(`${FP} 2026-12-18T09:10:00Z`);
+    const add = { op: 'mass', issue: 40, fps: [FP], at: '2026-12-18T09:40:00Z' };
+    await applyOps({ gh, repo: REPO, ops: [add], issues: [found], now: NOW });
+    assert.equal(sent[0].body.match(/^- .*/gm).join(), `- ${FP} 2026-12-18T09:40:00Z`);
+  });
+  it('a sweep reads the green run that only a mass issue waits for', async () => {
+    const done = (id, path, m) =>
+      run({ id, path, status: 'completed', conclusion: 'success', updated_at: at(m), created_at: at(-30) });
+    const api = swept([done(2, '.github/workflows/other.yml', -5), done(1, '.github/workflows/pr.yml', -10)], {
+      last: at(-60),
+    });
+    const listed = mass('web-pr-unit');
+    const gh = async (p) => {
+      if (p.includes('/issues')) return p.includes('labels=ci-red&state=open') ? [listed] : [];
+      return p.includes('/jobs') ? { jobs: [job('unit', 'success')] } : api.gh(p);
+    };
+    const { lines } = await sweepFailures({ gh, repo: REPO, runId: '900', config: { mode: 'report' }, now: NOW });
+    assert.ok(lines.includes('run 1: would clear web-pr-unit from mass failure #40'));
+  });
+});
+
 describe('plan: grouping by sha and mass failure', () => {
   it('files a parent per head sha with the highest severity of its members', () => {
     const r = ops({ run: run({ path: '.github/workflows/release.yml', name: 'release' }), shaRuns: ['pr', 'release'] });
