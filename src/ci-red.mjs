@@ -165,6 +165,11 @@ const rank = { sev1: 1, sev2: 2, sev3: 3 };
 export const highest = (sevs) => sevs.reduce((a, b) => (rank[b] < rank[a] ? b : a));
 
 const field = (text, name) => new RegExp(`^${name}: (.+)$`, 'm').exec(head(text))?.[1];
+// A mass failure lists one `- <fingerprint> <updated_at of its latest red run>` line per failure it stands for.
+const massLines = (body = '') => [...body.matchAll(/^- (\S+)(?: (\S+))?$/gm)].map(([, fp, at]) => ({ fp, at }));
+const openMasses = (issues) =>
+  issues.filter((i) => i.state === 'open' && !i.pull_request && (i.body ?? '').startsWith(marker('mass')));
+const workflowPrefix = (repo, path) => `${slug(repo.split('/').pop())}-${slug(base(path))}-`;
 const labelsOf = (i) => (i.labels ?? []).map((l) => (typeof l === 'string' ? l : l.name));
 
 export function bodyOf({
@@ -255,6 +260,26 @@ export function plan({
     );
     if (found && state !== 'open') ops.push({ op: 'close', issue: found.number, why: `pr${n}-${state}` });
   }
+  const masses = openMasses(issues);
+  for (const m of masses) {
+    const gone = massLines(m.body).filter(({ fp }) => {
+      const state = prStates[/-pr(\d+)$/.exec(fp)?.[1]];
+      return state && state !== 'open';
+    });
+    if (gone.length) ops.push({ op: 'clear', issue: m.number, fps: gone.map((l) => l.fp) });
+  }
+  // A head-sha parent has no job of its own: it closes when none of its workflows holds an open issue or mass line.
+  for (const i of issues) {
+    if (i.state !== 'open' || i.pull_request || !(i.body ?? '').startsWith('<!-- ci-red: sha-')) continue;
+    const names = [...i.body.matchAll(/^- (.+)$/gm)].map(([, n]) => n);
+    if (!verdict.skip && !verdict.green && names.includes(base(run.path))) continue;
+    const held = names.some(
+      (n) =>
+        issues.some((c) => c.state === 'open' && (c.title ?? '').startsWith(`CI red: ${n} / `)) ||
+        masses.some((m) => massLines(m.body).some(({ fp }) => fp.startsWith(workflowPrefix(repo, n)))),
+    );
+    if (!held) ops.push({ op: 'close', issue: i.number, why: 'green' });
+  }
   if (verdict.skip) return [...ops, { op: 'skip', why: verdict.skip }];
 
   if (verdict.green) {
@@ -280,6 +305,18 @@ export function plan({
           ? { op: 'green', issue: found.number, fp, run: run.html_url, counted: run.updated_at }
           : { op: 'close', issue: found.number, why: 'green' },
       );
+    }
+    for (const m of masses) {
+      const gone = massLines(m.body).filter(
+        ({ fp, at }) =>
+          // Only a run that ended after the red one clears it: a sweep reads its window again.
+          run.updated_at > (at ?? field(m.body, 'Opened')) &&
+          // A run that failed to start listed the workflow itself, which no job's fingerprint matches.
+          (done.has(fp) ||
+            fp === fpOf('workflow') ||
+            (unit && !unit.deps && [...done].some((d) => fp.startsWith(`${d}-for-`)))),
+      );
+      if (gone.length) ops.push({ op: 'clear', issue: m.number, fps: gone.map((l) => l.fp) });
     }
     // A full update run covers the dependencies of the PR refreshes, which may never run again. It attempts no security update.
     if (unit && !unit.deps)
@@ -373,9 +410,10 @@ export function plan({
 
   // Mass failure: past five new fingerprints within the hour, one issue lists them (a registry or GitHub outage).
   const recent = issues.filter((i) => !i.pull_request && now - new Date(i.created_at) <= HOUR);
-  const massOpen = issues.find((i) => i.state === 'open' && (i.body ?? '').includes(marker('mass')));
+  const massOpen = masses[0];
   if (massOpen || recent.length + adds.length > MASS_AFTER) {
-    if (adds.length) ops.push({ op: 'mass', issue: massOpen?.number, fps: adds.map((a) => a.fp) });
+    const at = run.updated_at;
+    if (adds.length) ops.push({ op: 'mass', issue: massOpen?.number, fps: adds.map((a) => a.fp), ...(at && { at }) });
     return ops;
   }
   const room = Math.max(0, CAP_PER_HOUR - recent.length);
@@ -420,6 +458,8 @@ export const describe = (o) => {
       return `would rerun failed jobs of run ${o.run} once (${o.signature})`;
     case 'mass':
       return `would ${o.issue ? `add to mass failure #${o.issue}` : 'file one mass failure'}: ${o.fps.join(', ')}`;
+    case 'clear':
+      return `would clear ${o.fps.join(', ')} from mass failure #${o.issue}`;
     case 'parent':
       return `would file parent ${o.fp}${sev} for ${o.workflows.join(', ')}`;
     case 'capped':
@@ -523,7 +563,7 @@ export async function applyOps({ gh: api, repo, ops, issues = [], now, rerun = f
       return { ...o, tail: '[no tail: log unavailable]' };
     }
   };
-  const bodyOfIssue = (n) => issues.find((i) => i.number === n)?.body ?? '';
+  const bodyOfIssue = (n) => (known?.get(n) ?? issues.find((i) => i.number === n))?.body ?? '';
   for (const op of ops) {
     const o = op.tailJob ? await withTail(op) : op;
     switch (o.op) {
@@ -609,12 +649,13 @@ export async function applyOps({ gh: api, repo, ops, issues = [], now, rerun = f
         break;
       case 'mass': {
         const text = o.issue ? bodyOfIssue(o.issue).trimEnd() : '';
-        const listed = o.fps
-          .filter((f) => !text.split('\n').includes(`- ${f}`))
-          .map((f) => `- ${f}`)
-          .join('\n');
+        const line = (f) => (o.at ? `- ${f} ${o.at}` : `- ${f}`);
+        const listed = o.fps.map(line).join('\n');
         if (o.issue) {
-          await gh(`/repos/${repo}/issues/${o.issue}`, { method: 'PATCH', body: { body: `${text}\n${listed}` } });
+          const kept = text.split('\n').filter((l) => !o.fps.includes(massLines(l)[0]?.fp));
+          // `state`: a clear earlier in this report may have closed it.
+          const body = { state: 'open', body: `${kept.join('\n')}\n${listed}` };
+          await gh(`/repos/${repo}/issues/${o.issue}`, { method: 'PATCH', body });
           lines.push(`added ${o.fps.length} to mass failure #${o.issue}`);
         } else {
           const made = await gh(`/repos/${repo}/issues`, {
@@ -634,6 +675,19 @@ export async function applyOps({ gh: api, repo, ops, issues = [], now, rerun = f
         }
         break;
       }
+      case 'clear': {
+        const body = bodyOfIssue(o.issue)
+          .split('\n')
+          .filter((l) => !o.fps.includes(massLines(l)[0]?.fp))
+          .join('\n');
+        const done = massLines(body).length === 0;
+        await gh(`/repos/${repo}/issues/${o.issue}`, {
+          method: 'PATCH',
+          body: done ? { body, state: 'closed', state_reason: 'completed' } : { body },
+        });
+        lines.push(`cleared ${o.fps.length} from mass failure #${o.issue}${done ? ', closed it' : ''}`);
+        break;
+      }
       case 'parent': {
         const body = [
           marker(o.fp),
@@ -646,7 +700,8 @@ export async function applyOps({ gh: api, repo, ops, issues = [], now, rerun = f
           (i) => i.state === 'open' && !i.pull_request && (i.body ?? '').includes(marker(o.fp)),
         );
         if (found) {
-          await gh(`/repos/${repo}/issues/${found.number}`, { method: 'PATCH', body: { body } });
+          // `state`: a close earlier in this report may have closed it.
+          await gh(`/repos/${repo}/issues/${found.number}`, { method: 'PATCH', body: { state: 'open', body } });
           await setSev(gh, repo, { issue: found.number, sev: o.sev, has: labelsOf(found) });
           lines.push(`updated parent #${found.number} ${o.fp}`);
         } else {
@@ -715,8 +770,8 @@ export async function reportFailure({ gh, repo, event, config, now = new Date(),
   const current = [...issues.filter((i) => !known.has(i.number)), ...known.values()];
   const prStates = {};
   for (const i of current.filter((x) => x.state === 'open')) {
-    const n = /^<!-- ci-red: \S+-pr(\d+) -->/m.exec(i.body ?? '')?.[1];
-    if (n && !(n in prStates)) prStates[n] = (await gh(`/repos/${repo}/pulls/${n}`)).state;
+    for (const [, n] of head(i.body).matchAll(/^(?:<!-- ci-red:|-) \S+-pr(\d+)\b/gm))
+      if (!(n in prStates)) prStates[n] = (await gh(`/repos/${repo}/pulls/${n}`)).state;
   }
   let jobs = [];
   let prior = [];
@@ -847,8 +902,9 @@ export async function sweepFailures({ gh, repo, runId, config, now = new Date(),
 
   // A green run only matters to an open issue of its workflow (the title names it). The newest run is always read, so
   // the issue of a closed Dependabot PR still closes.
-  const titles = [];
-  for (const l of [LABEL, NIGHTLY]) titles.push(...(await listOpen(gh, repo, l)).map((i) => i.title ?? ''));
+  const open = [];
+  for (const l of [LABEL, NIGHTLY]) open.push(...(await listOpen(gh, repo, l)));
+  const titles = open.map((i) => i.title ?? '');
   const lines = [];
   const errors = [];
   const known = new Map(); // the issues this sweep wrote
@@ -858,7 +914,10 @@ export async function sweepFailures({ gh, repo, runId, config, now = new Date(),
       red ||
       i === found.length - 1 ||
       Boolean(dependabotUnit(run)) ||
-      titles.some((t) => t.startsWith(`CI red: ${base(run.path)} / `));
+      titles.some((t) => t.startsWith(`CI red: ${base(run.path)} / `)) ||
+      openMasses([...open, ...known.values()]).some((m) =>
+        massLines(m.body).some(({ fp }) => fp.startsWith(workflowPrefix(repo, run.path))),
+      );
     if (!wanted) continue;
     try {
       const event = { workflow_run: run };
