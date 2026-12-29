@@ -205,6 +205,28 @@ describe('plan: mass and head-sha issues close', () => {
     assert.deepEqual(green([mass(`${FP} 2026-12-18T09:40:00Z`)]), []);
     assert.deepEqual(green([mass('web-pr-e2e')]), []);
   });
+  it('a later green run of the workflow clears the line of a run that started no job', () => {
+    assert.deepEqual(green([mass('web-pr-workflow')]), [{ op: 'clear', issue: 40, fps: ['web-pr-workflow'] }]);
+    assert.deepEqual(green([mass('web-release-workflow')]), []);
+  });
+  it('reopens a parent that an earlier close of the same report closed', async () => {
+    const sent = [];
+    const gh = async (path, { body }) => sent.push(body);
+    const update = { op: 'parent', fp: 'sha-abcdef1', sha: 'abcdef1', workflows: ['pr', 'release'], sev: 'sev1' };
+    await applyOps({ gh, repo: REPO, ops: [update], issues: [parent], now: NOW });
+    assert.equal(sent[0].state, 'open');
+  });
+  it('reads no PR number from a log tail', async () => {
+    const tailed = issue('web-pr-unit', { body: '<!-- ci-red: web-pr-unit -->\n<!-- tail -->\nTail:\n- x-pr12' });
+    const paths = [];
+    const gh = async (path) => {
+      paths.push(path);
+      return path.includes('state=open') ? [tailed] : [];
+    };
+    const event = { workflow_run: run({ event: 'pull_request', pr_author: 'someone' }) };
+    await reportFailure({ gh, repo: REPO, event, config: { mode: 'report', exclude: [] }, now: NOW });
+    assert.ok(!paths.some((p) => p.includes('/pulls/12')));
+  });
   it('a closed Dependabot PR clears its lines', () => {
     assert.deepEqual(green([mass('web-pr-e2e-pr12')], {}, { 12: 'closed' }), [
       { op: 'clear', issue: 40, fps: ['web-pr-e2e-pr12'] },

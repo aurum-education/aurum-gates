@@ -311,7 +311,10 @@ export function plan({
         ({ fp, at }) =>
           // Only a run that ended after the red one clears it: a sweep reads its window again.
           run.updated_at > (at ?? field(m.body, 'Opened')) &&
-          (done.has(fp) || (unit && !unit.deps && [...done].some((d) => fp.startsWith(`${d}-for-`)))),
+          // A run that failed to start listed the workflow itself, which no job's fingerprint matches.
+          (done.has(fp) ||
+            fp === fpOf('workflow') ||
+            (unit && !unit.deps && [...done].some((d) => fp.startsWith(`${d}-for-`)))),
       );
       if (gone.length) ops.push({ op: 'clear', issue: m.number, fps: gone.map((l) => l.fp) });
     }
@@ -697,7 +700,8 @@ export async function applyOps({ gh: api, repo, ops, issues = [], now, rerun = f
           (i) => i.state === 'open' && !i.pull_request && (i.body ?? '').includes(marker(o.fp)),
         );
         if (found) {
-          await gh(`/repos/${repo}/issues/${found.number}`, { method: 'PATCH', body: { body } });
+          // `state`: a close earlier in this report may have closed it.
+          await gh(`/repos/${repo}/issues/${found.number}`, { method: 'PATCH', body: { state: 'open', body } });
           await setSev(gh, repo, { issue: found.number, sev: o.sev, has: labelsOf(found) });
           lines.push(`updated parent #${found.number} ${o.fp}`);
         } else {
@@ -766,7 +770,7 @@ export async function reportFailure({ gh, repo, event, config, now = new Date(),
   const current = [...issues.filter((i) => !known.has(i.number)), ...known.values()];
   const prStates = {};
   for (const i of current.filter((x) => x.state === 'open')) {
-    for (const [, n] of (i.body ?? '').matchAll(/^(?:<!-- ci-red:|-) \S+-pr(\d+)\b/gm))
+    for (const [, n] of head(i.body).matchAll(/^(?:<!-- ci-red:|-) \S+-pr(\d+)\b/gm))
       if (!(n in prStates)) prStates[n] = (await gh(`/repos/${repo}/pulls/${n}`)).state;
   }
   let jobs = [];
