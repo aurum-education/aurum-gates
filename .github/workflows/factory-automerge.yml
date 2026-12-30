@@ -15,6 +15,7 @@ jobs:
     concurrency:
       group: factory-automerge-${{ github.event.pull_request.number || github.event.issue.number }}
       cancel-in-progress: false
+      queue: max # every event waits its turn: without it a newer run cancels the waiting one, losing an arm or disarm (ws#4150)
     runs-on: ubuntu-latest # hosted: it holds FACTORY_APP_KEY, and a slim job gets no secret (infra tests/runners.test.mjs)
     environment: factory # holds FACTORY_APP_KEY, limited to main, so no branch workflow can read it (RB-064)
     timeout-minutes: 5
