@@ -256,3 +256,4 @@ Moved from `CLAUDE.md` so the always-loaded file stays small (context reduction,
 | `.github/workflows/`                      | `pr.yml` (checks, install probe), `pr-evidence.yml` (the `pr-evidence` status), `release.yml` (tags `vX.Y.Z` from `main`)               |
 
 <!-- throwaway: iso#4062 trigger check, never merged -->
+<!-- second push -->
