@@ -254,3 +254,5 @@ Moved from `CLAUDE.md` so the always-loaded file stays small (context reduction,
 | `test/`, `test/fixtures/`                 | Tests (`node:test`) and the fixture repo root                                                                                           |
 | `docs/adr/`                               | Repo-local ADRs                                                                                                                         |
 | `.github/workflows/`                      | `pr.yml` (checks, install probe), `pr-evidence.yml` (the `pr-evidence` status), `release.yml` (tags `vX.Y.Z` from `main`)               |
+
+<!-- throwaway: iso#4062 trigger check, never merged -->
