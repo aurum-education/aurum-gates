@@ -293,7 +293,10 @@ export function plan({
       return j.conclusion === 'skipped' && passed.some((p) => jobKey(p.name) === decider);
     };
     const done = new Set();
-    for (const job of [...passed, ...jobs.filter(cleared)]) {
+    // An issue named after the workflow (a red run that showed no failed job) has no job to pass: any green run of the
+    // workflow clears it. A Dependabot unit's fingerprint already is the same for every job name.
+    const whole = unit ? [] : [{ name: 'workflow' }];
+    for (const job of [...passed, ...jobs.filter(cleared), ...whole]) {
       const fp = fpOf(job.name);
       if (done.has(fp)) continue; // matrix legs of one job count once
       done.add(fp);
@@ -311,10 +314,7 @@ export function plan({
         ({ fp, at }) =>
           // Only a run that ended after the red one clears it: a sweep reads its window again.
           run.updated_at > (at ?? field(m.body, 'Opened')) &&
-          // A run that failed to start listed the workflow itself, which no job's fingerprint matches.
-          (done.has(fp) ||
-            fp === fpOf('workflow') ||
-            (unit && !unit.deps && [...done].some((d) => fp.startsWith(`${d}-for-`)))),
+          (done.has(fp) || (unit && !unit.deps && [...done].some((d) => fp.startsWith(`${d}-for-`)))),
       );
       if (gone.length) ops.push({ op: 'clear', issue: m.number, fps: gone.map((l) => l.fp) });
     }
@@ -779,17 +779,13 @@ export async function reportFailure({ gh, repo, event, config, now = new Date(),
   let shaRuns = [];
   if (!verdict.skip) {
     const list = async (path) => (await gh(path)).jobs ?? [];
-    jobs =
-      run.conclusion === 'startup_failure'
-        ? []
-        : run.superseded
-          ? await list(`/repos/${repo}/actions/runs/${run.id}/attempts/${run.run_attempt}/jobs?per_page=100`)
-          : await list(`/repos/${repo}/actions/runs/${run.id}/jobs?per_page=100&filter=latest`);
+    // The jobs of this attempt, never of the latest: a rerun started since the run was listed shows no failed job.
+    const attempt = (n) => list(`/repos/${repo}/actions/runs/${run.id}/attempts/${n}/jobs?per_page=100`);
+    jobs = run.conclusion === 'startup_failure' ? [] : await attempt(run.run_attempt);
     for (const j of jobs.filter((x) => FAILED.has(x.conclusion) && x.check_run_url)) {
       j.annotations = (await gh(j.check_run_url.replace('https://api.github.com', ''))).output?.annotations_count ?? 0;
     }
-    if (verdict.green && run.run_attempt > 1)
-      prior = await list(`/repos/${repo}/actions/runs/${run.id}/attempts/${run.run_attempt - 1}/jobs?per_page=100`);
+    if (verdict.green && run.run_attempt > 1) prior = await attempt(run.run_attempt - 1);
     if (!verdict.green && run.head_branch === 'main') {
       // The previous run of the same Dependabot unit sits among the runs of the other ecosystems.
       const unitOf = (r) => dependabotUnit(r) && fingerprintOf({ repo, run: r });

@@ -205,6 +205,10 @@ describe('plan: mass and head-sha issues close', () => {
     assert.deepEqual(green([mass(`${FP} 2026-12-18T09:40:00Z`)]), []);
     assert.deepEqual(green([mass('web-pr-e2e')]), []);
   });
+  it('a later green run closes the issue of a run that showed no failed job', () => {
+    assert.deepEqual(green([issue('web-pr-workflow')]), [{ op: 'close', issue: 7, why: 'green' }]);
+    assert.deepEqual(green([issue('web-release-workflow')]), []);
+  });
   it('a later green run of the workflow clears the line of a run that started no job', () => {
     assert.deepEqual(green([mass('web-pr-workflow')]), [{ op: 'clear', issue: 40, fps: ['web-pr-workflow'] }]);
     assert.deepEqual(green([mass('web-release-workflow')]), []);
@@ -984,6 +988,20 @@ describe('the sweep', () => {
     const api = swept([early], { mine: [{ run_started_at: at(-5 * 60) }] });
     assert.match((await sweep(api)).lines[0], /1 completed runs$/);
   });
+  it('names the failed job of a run that was rerun before its jobs were read', async () => {
+    const api = swept([done()]);
+    const titles = [];
+    const gh = async (path, { method = 'GET', body } = {}) => {
+      // The rerun already runs: the latest jobs show no failure, only the listed attempt's do.
+      if (path.includes('/jobs?')) return { jobs: [path.includes('/attempts/1/') ? job('unit') : job('unit', null)] };
+      if (!path.includes('/issues')) return api.gh(path);
+      if (method === 'GET') return [];
+      if (body.title) titles.push(body.title);
+      return { number: 1, state: 'open', created_at: NOW.toISOString(), labels: [], ...body };
+    };
+    await sweepFailures({ gh, repo: REPO, runId: '900', config: { mode: 'file', exclude: [] }, now: NOW });
+    assert.deepEqual(titles, ['CI red: pr / unit']);
+  });
   it('plans no rerun for a replaced attempt', () => {
     const red = done({ superseded: true });
     const jobs = [job('unit', 'failure', 'Set up job')];
@@ -995,7 +1013,7 @@ describe('the sweep', () => {
     const reds = [red(2, -10), red(1, -20)];
     const api = swept([...reds, done({ id: 3, updated_at: at(-5) })], { last: at(-60) });
     const gh = async (path, { method = 'GET', body } = {}) => {
-      if (path.endsWith('/runs/3/jobs?per_page=100&filter=latest')) throw new Error('HTTP 502');
+      if (path.endsWith('/runs/3/attempts/1/jobs?per_page=100')) throw new Error('HTTP 502');
       if (!path.includes('/issues')) return api.gh(path);
       if (method === 'GET') return issues.filter((i) => path.includes(`state=${i.state}`)).map((i) => ({ ...i }));
       if (path.endsWith('/issues')) {
@@ -1020,7 +1038,7 @@ describe('the sweep', () => {
     const closed = [];
     const gh = async (path, { method = 'GET', body } = {}) => {
       if (path.endsWith('/attempts/1/jobs?per_page=100')) return { jobs: [job('unit')] };
-      if (path.endsWith('/jobs?per_page=100&filter=latest')) return { jobs: [job('unit', 'success')] };
+      if (path.endsWith('/attempts/2/jobs?per_page=100')) return { jobs: [job('unit', 'success')] };
       if (!path.includes('/issues')) return api.gh(path);
       if (method === 'GET') return [];
       if (method === 'PATCH') closed.push(body.state);
