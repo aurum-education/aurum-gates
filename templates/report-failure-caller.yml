@@ -15,9 +15,9 @@ on:
 permissions: {}
 jobs:
   report:
-    uses: aurum-education/aurum-gates/.github/workflows/report-failure.yml@v1.33.0
+    uses: aurum-education/aurum-gates/.github/workflows/report-failure.yml@v1.33.1
     with:
-      tag: v1.33.0
+      tag: v1.33.1
     secrets: inherit
     permissions:
       actions: read
