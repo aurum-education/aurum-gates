@@ -27,7 +27,9 @@ def paged(path):
         if len(page) < 100: return out
         n += 1
 
-def disarm(repo, n): subprocess.run(["gh", "pr", "merge", n, "--repo", repo, "--disable-auto"], capture_output=True, text=True)  # an unarmed PR is not an error
+def disarm(repo, n):
+    """Whether GitHub accepted the call. It may refuse an unarmed or merged PR too, so main() reads the PR before it calls a refusal a failure."""
+    return subprocess.run(["gh", "pr", "merge", n, "--repo", repo, "--disable-auto"], capture_output=True, text=True).returncode == 0
 
 VISIBLE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "quality", "visible-paths.json")
 
@@ -62,8 +64,10 @@ def main():
     repo, n = os.environ["REPO"], os.environ["PR"]
     if not n.isdigit() or repo.count("/") != 1: raise SystemExit("bad input")
     # Disarm first: a failed API call below must never leave an earlier arming live on a new head.
-    disarm(repo, n)
+    disarmed = disarm(repo, n)
     pr = gh(f"repos/{repo}/pulls/{n}")
+    # A merged PR keeps its `auto_merge` value, so only an open one is still armed.
+    if not disarmed and pr["state"] == "open" and pr["auto_merge"]: raise SystemExit("disarming failed: auto-merge is still on")
     files = [{"path": f["filename"], "patch": f.get("patch"), "status": f["status"], "previous_filename": f.get("previous_filename")} for f in paged(f"repos/{repo}/pulls/{n}/files")]
     comments = [{"user": c["user"]["login"], "body": c["body"]} for c in paged(f"repos/{repo}/issues/{n}/comments")]
     paused = False

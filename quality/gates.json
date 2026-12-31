@@ -1,6 +1,6 @@
 {
   "pr-evidence": {
-    "mode": "report"
+    "mode": "enforce"
   },
   "sast": {
     "mode": "report"
