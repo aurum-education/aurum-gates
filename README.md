@@ -65,7 +65,8 @@ finish(
 
 Compares the watched files with the merge base. A finding is allowed only by a line in the PR body,
 `baseline-raise: <label> — <reason>`, where the label is the gate name (`<gate> mode` for a mode moved back). The
-reviewer reads the line. A baseline file may first appear only in the PR that adds its gate to `quality/gates.json`. A
+reviewer reads the line, so it must be visible and say something: a line inside an HTML comment (an unclosed `<!--`
+hides the rest of the body) or with a reason under three words does not count. A baseline file may first appear only in the PR that adds its gate to `quality/gates.json`. A
 moved source file (git rename detection) carries its count: a rename with an equal or lower count is neutral.
 
 A repo that watches more files passes a `config` (see `DEFAULT_CONFIG` in `src/guard.mjs`), as aurum-web does for its UX

@@ -190,12 +190,22 @@ export function guard({ base, head, changed = [], renames = new Map(), config = 
   return failures.map((f) => (f.allowable === false ? f : { ...f, allow: f.allow ?? allowLine(f.label) }));
 }
 
-/** The findings the PR body does not allow: each needs its own `baseline-raise: <label> … — <reason>` line. */
+/** A reason says what changed and why: fewer words than this tell the reviewer nothing. */
+const REASON_WORDS = 3;
+
+/**
+ * The findings the PR body does not allow: each needs its own `baseline-raise: <label> — <reason>` line that the
+ * reviewer can read. An HTML comment is not shown on the PR, so it is dropped first; an unclosed one hides the rest.
+ */
 export function unallowed(failures, body) {
-  const lines = body.split(/\r\n|[\n\r]/);
+  const lines = body.replace(/<!--[\s\S]*?(-->|$)/g, '').split(/\r\n|[\n\r]/);
   const allowed = (label) => {
     const head = `baseline-raise: ${label} — `;
-    return lines.some((l) => l.startsWith(head) && /^\S/.test(l.slice(head.length)));
+    return lines.some((l) => {
+      if (!l.startsWith(head)) return false;
+      const words = l.slice(head.length).split(/\s+/);
+      return words.filter((w) => /[\p{L}\p{N}]/u.test(w)).length >= REASON_WORDS;
+    });
   };
   return failures.filter((f) => f.allowable === false || !allowed(f.label));
 }
