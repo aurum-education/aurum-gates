@@ -120,7 +120,7 @@ describe('a mode that moves backwards', () => {
 
   it('is allowed only by its own label, not by the gate line', () => {
     const back = guard({ base: files(mode('ratchet')), head: files(mode('report')) });
-    assert.deepEqual(unallowed(back, 'baseline-raise: reuse — a reason'), back);
+    assert.deepEqual(unallowed(back, 'baseline-raise: reuse — a real reason'), back);
     assert.deepEqual(unallowed(back, 'baseline-raise: reuse mode — demoted, fix PR #1'), []);
   });
 });
@@ -203,7 +203,7 @@ describe('a finding no line can allow', () => {
     assert.deepEqual(failures, [
       { label: 'limits', where: 'quality/limits.json', rule: 'removed', detail: 'x', allowable: false },
     ]);
-    assert.deepEqual(unallowed(failures, 'baseline-raise: limits — a reason'), failures);
+    assert.deepEqual(unallowed(failures, 'baseline-raise: limits — a real reason'), failures);
   });
 });
 
@@ -214,7 +214,7 @@ describe('the baseline-raise line', () => {
   it('allows only the label it names, with a reason', () => {
     assert.deepEqual(left(''), ['reuse', 'g3 flake']);
     assert.deepEqual(left('type: fix\r\nbaseline-raise: reuse — the new dialog, fixed in 6.170\r\n'), ['g3 flake']);
-    assert.deepEqual(left('baseline-raise: reuse — x\nbaseline-raise: g3 flake — y'), []);
+    assert.deepEqual(left('baseline-raise: reuse — the new dialog\nbaseline-raise: g3 flake — timing is real'), []);
   });
 
   it('does not accept a line with no reason, another gate, a longer gate name or a mention in prose', () => {
@@ -225,6 +225,32 @@ describe('the baseline-raise line', () => {
     assert.deepEqual(left('baseline-raise: reuse-extra — a reason'), all);
     assert.deepEqual(left('baseline-raise: reuse mode — demoted'), all, 'the mode line allows only the mode');
     assert.deepEqual(left('I did not add baseline-raise: reuse — a reason'), all);
+  });
+});
+
+describe('a line the reviewer cannot read or learn from (iso#4129)', () => {
+  const failures = [{ label: 'reuse' }];
+  const passes = (body) => unallowed(failures, body).length === 0;
+  const LINE = 'baseline-raise: reuse — the new dialog';
+
+  it('refuses a line inside an HTML comment, closed or not', () => {
+    assert.equal(passes(`<!-- ${LINE} -->`), false);
+    assert.equal(passes(`<!--\n${LINE}\n-->`), false);
+    assert.equal(passes(`summary <!--\r\n${LINE}\r\n-->`), false);
+    assert.equal(passes(`<!--\n${LINE}`), false, 'an unclosed comment hides the rest of the body');
+  });
+
+  it('accepts a visible line beside comments, and does not count words in one', () => {
+    assert.equal(passes(`<!-- note -->\n${LINE}\n<!-- end -->`), true);
+    assert.equal(passes(`${LINE} <!-- note -->`), true);
+    assert.equal(passes('baseline-raise: reuse — dialog <!-- the new one -->'), false);
+  });
+
+  it('refuses a reason under three words; punctuation is not a word', () => {
+    assert.equal(passes('baseline-raise: reuse — needed'), false);
+    assert.equal(passes('baseline-raise: reuse — new dialog'), false);
+    assert.equal(passes('baseline-raise: reuse — new dialog . -'), false);
+    assert.equal(passes('baseline-raise: reuse — new dialog, 6.170'), true);
   });
 });
 
@@ -326,7 +352,7 @@ describe('the CLI against a git repository', () => {
     const failed = run(undefined, '--config', 'guard-config.mjs');
     assert.equal(failed.status, 1);
     assert.ok(failed.stderr.includes('quality/limits.json a  raised'));
-    assert.equal(run('baseline-raise: limits — a reason', '--config', 'guard-config.mjs').status, 0);
+    assert.equal(run('baseline-raise: limits — a real reason', '--config', 'guard-config.mjs').status, 0);
     // The config decides what is watched, so a PR that edits it is a finding of its own (review F4).
     const edited =
       'export const config = { roots: ["quality/gates.json"], watched: [], rules: {}, soft: () => true };\n';
@@ -334,7 +360,7 @@ describe('the CLI against a git repository', () => {
     const silenced = run(undefined, '--config', 'guard-config.mjs');
     assert.equal(silenced.status, 1);
     assert.ok(silenced.stderr.includes('GATE baseline-guard ✗ guard-config.mjs  config-changed'));
-    const allowed = run('baseline-raise: guard-config — a reason', '--config', 'guard-config.mjs');
+    const allowed = run('baseline-raise: guard-config — a real reason', '--config', 'guard-config.mjs');
     assert.equal(allowed.status, 0, allowed.stderr);
     git('checkout', '--', 'guard-config.mjs');
     for (const bad of ['missing.mjs', 'no-config.mjs']) {
